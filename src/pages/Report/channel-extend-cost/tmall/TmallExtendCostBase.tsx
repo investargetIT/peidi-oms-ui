@@ -11,8 +11,6 @@ import ChannelExtendCostApi, {
 } from '@/services/channelExtendCostApi';
 import { displayShopName } from '../common/shopNameMap';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
-import PromotionFeeBlock from '../shared/PromotionFeeBlock';
-import { usePromotionFee } from '../shared/usePromotionFee';
 import {
   LogicInfoSplitLayout,
   ModalTitleWithLogic,
@@ -20,7 +18,6 @@ import {
   LogicMappingTable,
   LogicBalanceSource,
 } from '../shared/LogicInfoModal';
-import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
 import {
   remarkToCategory,
   TMALL_FEE_TYPE_MAP,
@@ -79,10 +76,6 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
   //   endingBalance = 本月期末余额；beginningBalance = 上月余额（本月期初）
   const [beginningBalance, setBeginningBalance] = useState<number | null>(null);
   const [endingBalance, setEndingBalance] = useState<number | null>(null);
-
-  // 各平台推广费：天猫推广费挂在支付宝账单上，必须用 channel='支付宝' 查询
-  const { promotionGroups, promotionLoading, loadPromotionFee, resetPromotionFee } =
-    usePromotionFee();
 
   const [searchAccountType, setSearchAccountType] = useState<string>('');
   const [searchShopId, setSearchShopId] = useState<number | undefined>(undefined);
@@ -153,6 +146,8 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
   // 打开天猫费用统计弹窗
   //   1) 天猫费用明细/汇总：专属接口 POST /bill/zfb/detail-summary
   //   2) 天猫余额对账：取「各渠道月账单」的 beginningBalance / endingBalance
+  // 天猫聚合账户本身没有站内外推广费：推广费挂在「天猫支付宝」账单上，
+  // 统一在「天猫支付宝」TAB 的费用统计里展示，这里不再查 / 展示推广费区块。
   const openStatModal = async (record: FinanceChannelExtendCostItemVo) => {
     const wdtName = record.wdtName;
     const yearMonth = record.yearMonth;
@@ -167,7 +162,6 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
     setCurrentYearMonth(yearMonth || '');
     setStatModalVisible(true);
     setStatLoading(true);
-    resetPromotionFee();
     try {
       if (!financeBillConfigId) {
         message.error('该店铺缺少账单配置ID，无法查询');
@@ -198,9 +192,6 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
       });
       setBeginningBalance(balances.beginningBalance);
       setEndingBalance(balances.endingBalance);
-
-      // —— 推广费：天猫推广费挂在支付宝账单上，channel 必须传「支付宝」——
-      void loadPromotionFee({ shopId, yearMonth, channel: '支付宝' });
     } catch (error) {
       console.error('获取天猫统计数据失败:', error);
       message.error('获取天猫统计数据失败');
@@ -739,10 +730,6 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
                   </div>
                 </div>
               </li>
-              <PromotionFeeLogicNote
-                promotionName="按账户名称分行展示（万相台无界 / 品销宝-品牌专区等）"
-                extra="多账户分行；推广费块单独看，不参与上方余额对账。"
-              />
               <li>
                 <strong>附：费用分类映射（只影响明细表分组，不影响校验）</strong>
                 <LogicMappingTable
@@ -917,17 +904,6 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
             style={{ fontSize: 12, marginBottom: 16 }}
             pagination={false}
             scroll={{ x: 'max-content' }}
-          />
-
-          {/* 各平台推广费（infoName 不为 null 的行；无数据时整块不渲染） */}
-          <PromotionFeeBlock
-            groups={promotionGroups}
-            yearMonth={currentYearMonth}
-            platform="天猫"
-            showAccountName
-            shopName={currentShopName}
-            className="stat-table-compact"
-            loading={promotionLoading}
           />
 
           <div className="stat-section-title">账单明细汇总</div>

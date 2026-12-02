@@ -10,6 +10,7 @@ import KsBillPanel from './kuaishou';
 import WechatBillPanel from './wechat';
 import WeimobBillPanel from './weimob';
 import ExportAllChannelBillsButton from './common/ExportAllChannelBillsButton';
+import ExportAllChannelBillSummaryButton from './common/ExportAllChannelBillSummaryButton';
 
 const SUB_TAB_KEY = 'channel_bills_sub_tab';
 
@@ -62,8 +63,16 @@ const ChannelBillsTab: React.FC = () => {
 
   return (
     <>
-      {/* TAB 栏上方右侧：一键导出所有渠道（所有 TAB）该月的账单文件 */}
-      <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'flex-end' }}>
+      {/* TAB 栏上方右侧：一键导出所有渠道（所有 TAB）该月的账单汇总 / 账单文件 */}
+      <div
+        style={{
+          marginBottom: 8,
+          display: 'flex',
+          justifyContent: 'flex-end',
+          gap: 8,
+        }}
+      >
+        <ExportAllChannelBillSummaryButton />
         <ExportAllChannelBillsButton />
       </div>
       <Tabs

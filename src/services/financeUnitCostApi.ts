@@ -1,13 +1,16 @@
 import { createRequest, ResponseData } from './axiosRequest';
 import { getOmsBaseUrl } from './apiTarget';
+import { EXPORT_TIMEOUT } from './timeouts';
 
 // ==================== 本地/生产/本地2 环境切换 ====================
 // 成本核算接口地址由 apiTarget.ts 统一管理，支持运行时切换：
 // window.__api.set('local1' | 'local2' | 'prod')
+// 「导出表格所有数据」会按 pageSize=9999 一次拉全量，耗时明显高于分页查询，
+// 统一按导出超时配置，避免大批量导出被 60 秒超时打断。
 const financeUnitCostRequest = createRequest(
   () => `${getOmsBaseUrl()}/finance-unit-cost`,
   {
-    timeout: 1000 * 60,
+    timeout: EXPORT_TIMEOUT,
   },
 );
 // ==================== 切换代码结束 ====================

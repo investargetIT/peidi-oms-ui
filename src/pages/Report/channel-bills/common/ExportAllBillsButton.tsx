@@ -52,7 +52,11 @@ const ExportAllBillsButton: React.FC<ExportAllBillsButtonProps> = ({
       message.destroy('export-bills');
       // 后端异常时可能返回 JSON 对象，需识别后提示
       if (!(payload instanceof Blob)) {
-        message.error(payload?.msg || '导出失败');
+        message.error(
+          payload?.code === -1
+            ? '请求超时或网络中断（账单文件较多，服务端打包时间过长）'
+            : payload?.msg || '导出失败',
+        );
         return;
       }
       const blob: Blob = payload;

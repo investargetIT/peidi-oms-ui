@@ -5,30 +5,9 @@ import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 import dayjs, { type Dayjs } from 'dayjs';
 import ManagementReportApi from '@/services/managementReportApi';
+import { CHANNEL_BILL_SOURCES } from './channelBillSources';
 
 const EXPORT_KEY = 'export-all-channel-bills';
-
-/** 各渠道月账单 9 个 TAB 的下载参数（与各 TAB 内「导出所有账单文件」按钮保持一致） */
-interface ChannelBillSource {
-  /** 渠道中文名，同时作为 zip 内的目录名 */
-  label: string;
-  /** 平台名（各 TAB 查询条件里的 platform 一致） */
-  platform: string;
-  /** 渠道名（微信/微盟 platform 同为「微信」，需显式传 channel 区分） */
-  channel?: string;
-}
-
-const CHANNEL_BILL_SOURCES: ChannelBillSource[] = [
-  { label: '天猫支付宝', platform: '支付宝' },
-  { label: '拼多多', platform: '拼多多' },
-  { label: '抖音', platform: '抖音' },
-  { label: '天猫聚合', platform: '天猫' },
-  { label: '小红书', platform: '小红书' },
-  { label: '京东', platform: '京东' },
-  { label: '快手', platform: '快手' },
-  { label: '微信', platform: '微信' },
-  { label: '微盟', platform: '微信', channel: '微盟' },
-];
 
 /** 后端异常时可能把 JSON 错误包成 blob，识别后返回错误文案 */
 const readJsonError = async (blob: Blob): Promise<string | null> => {
@@ -127,7 +106,13 @@ const ExportAllChannelBillsButton: React.FC = () => {
             channel: item.channel,
           });
           if (!(payload instanceof Blob)) {
-            failures.push(`${item.label}\t${payload?.msg || '导出失败'}`);
+            // code -1 是 axiosRequest 对「无响应」的统一兜底（超时/断网）。
+            // 支付宝账单文件多，后端打包时间明显长于其他渠道，最容易走到这里。
+            const reason =
+              payload?.code === -1
+                ? '请求超时或网络中断（该渠道账单文件较多，服务端打包时间过长）'
+                : payload?.msg || '导出失败';
+            failures.push(`${item.label}\t${reason}`);
             return;
           }
           const jsonError = await readJsonError(payload);

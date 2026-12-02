@@ -1,11 +1,14 @@
 import { createRequest, ResponseData } from './axiosRequest';
 import { getOmsBaseUrl } from './apiTarget';
+import { EXPORT_TIMEOUT, HEAVY_TASK_TIMEOUT } from './timeouts';
 
 // ==================== 本地/生产/本地2 环境切换 ====================
 // 统一 OMS 服务 request 实例：本文件所有接口（管报 / 各渠道月账单 / 各渠道上传账单等）
 // 都挂在同一个 OMS 服务上，共用这一个实例，路由在各方法里写完整（含 /management-report、/finance 前缀）。
 // 地址不再写死：由 apiTarget.ts 统一管理，支持运行时切换（见该文件顶部说明）。
 // 默认生产；本地联调控制台执行：window.__api.set('local1' | 'local2')
+// 基础超时保持 60 秒（普通查询不能拖得太久）；
+// 导出 / 下载 / 导出前全量取数类方法单独放宽（见各方法内 timeout）。
 const omsRequest = createRequest(() => getOmsBaseUrl(), {
   timeout: 1000 * 60,
 });
@@ -1338,7 +1341,11 @@ export class ManagementReportApi {
   static async query(
     params: ManagementReportQueryReq,
   ): Promise<ResponseData<ManagementReportQueryVo>> {
-    return omsRequest.post('/management-report/query', params);
+    return omsRequest.post('/management-report/query', params, {
+      // 管报是按整月拉全量明细（线上/线下/沃尔玛等 10+个列表），
+      // 是页面「下载」的数据源，实测包越大耗时越长，按导出超时放宽。
+      timeout: EXPORT_TIMEOUT,
+    });
   }
 
   /* ---- U9 应收单（按核算组织上传：智创 / 瑞驰） ---- */
@@ -1562,11 +1569,19 @@ export class ManagementReportApi {
     params: FinanceZfbBillInfoPageReq,
   ): Promise<ResponseData<IPageFinanceZfbBillInfoVo>> {
     // 本地测试
-    return billRequest.post('/finance/zfb-bill/page', {
-      ...params,
-      // channel 必传：优先取调用方显式传入的 channel；否则按映射（微信=wx、微盟=wm），其余渠道与 platform 一致
-      channel: params.channel || (ZFB_BILL_CHANNEL_MAP[params.platform || ''] ?? params.platform),
-    });
+    return billRequest.post(
+      '/finance/zfb-bill/page',
+      {
+        ...params,
+        // channel 必传：优先取调用方显式传入的 channel；否则按映射（微信=wx、微盟=wm），其余渠道与 platform 一致
+        channel: params.channel || (ZFB_BILL_CHANNEL_MAP[params.platform || ''] ?? params.platform),
+      },
+      {
+        // 导出用例会用 pageSize=9999 / 500 拉整月全量账单，
+        // 属于导出取数环节，按导出超时放宽
+        timeout: EXPORT_TIMEOUT,
+      },
+    );
   }
   /**
    * 各渠道月账单 - 生成
@@ -1590,6 +1605,9 @@ export class ManagementReportApi {
   }): Promise<Blob> {
     const resp = await billRequest.post('/finance/zfb-bill/batch-download', params, {
       responseType: 'blob',
+      // 支付宝账户多、账单文件大，服务端要逐个到 OSS 拉取再打包成 zip，
+      // 属于重任务，60 秒默认超时必定不够（支付宝渠道就是卡在这里）
+      timeout: HEAVY_TASK_TIMEOUT,
     });
     return resp as unknown as Blob;
   }
@@ -1611,6 +1629,9 @@ export class ManagementReportApi {
       params,
       responseType: 'blob',
       showLoading: false,
+      // 各渠道批量打包耗时差异大：支付宝账户多、月账单文件大，服务端逐个到 OSS 拉取
+      // 再压缩，60 秒默认超时会导致支付宝渠道稳定超时，按重任务超时放宽
+      timeout: HEAVY_TASK_TIMEOUT,
     });
     return resp as unknown as Blob;
   }

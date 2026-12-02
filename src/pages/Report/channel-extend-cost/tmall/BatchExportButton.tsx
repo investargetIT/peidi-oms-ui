@@ -1,7 +1,6 @@
 import React from 'react';
 import BatchExportButton from '../shared/BatchExportButton';
 import { fetchShopBalances } from '../shared/balanceFetcher';
-import { fetchPromotionGroups } from '../shared/fetchPromotionGroups';
 import ChannelExtendCostApi from '@/services/channelExtendCostApi';
 import { buildTmallStat } from './batchStatBuilder';
 import { renderTmallStatExcel } from './batchExcelRenderer';
@@ -24,6 +23,10 @@ export interface BatchExportButtonProps {
  * 每条记录调 getZfbCostStat（账单明细汇总）+ 余额接口
  * -> buildTmallStat 按弹窗相同口径算出余额对账 + 账单明细汇总
  * -> renderTmallStatExcel 生成 Excel -> 全部打包成 zip 下载。
+ *
+ * 注意：天猫聚合账户本身没有站内外推广费（推广费挂在「天猫支付宝」账单上，
+ * 在「天猫支付宝」TAB 的费用统计 / 导出里展示），因此天猫聚合导出不包含推广费 Sheet，
+ * 与弹窗口径保持一致。
  *
  * 失败处理：失败的店铺仍生成空模板，店名 + 失败原因写入 zip 内的 _失败明细.txt。
  */
@@ -74,18 +77,7 @@ const TmallBatchExportButton: React.FC<BatchExportButtonProps> = ({ yearMonth })
         yearMonth,
         shopName,
       });
-      // 推广费：天猫推广费挂在支付宝账单上，channel 传「支付宝」
-      const promotionGroups = await fetchPromotionGroups({
-        shopId,
-        yearMonth,
-        channel: '支付宝',
-      });
-      return renderTmallStatExcel(statResult, {
-        groups: promotionGroups,
-        yearMonth,
-        platform: '天猫',
-        shopName,
-      });
+      return renderTmallStatExcel(statResult);
     }}
     renderEmptyExcel={async (_shop, shopName) => {
       const emptyStat = buildTmallStat({
@@ -98,8 +90,9 @@ const TmallBatchExportButton: React.FC<BatchExportButtonProps> = ({ yearMonth })
       return renderTmallStatExcel(emptyStat);
     }}
     descriptionLines={[
-      '· 每店一个 Excel，含 2~3 个 Sheet：天猫余额对账 + 账单明细汇总 +（有推广费时）推广费',
+      '· 每店一个 Excel，含 2 个 Sheet：天猫余额对账 + 账单明细汇总',
       '· 口径与前端弹窗完全一致（余额对账按「收款/提现/结息」分类归类）',
+      '· 天猫聚合不含推广费（推广费在「天猫支付宝」TAB 导出）',
       '· 失败的店铺会生成空模板，错误信息写入 zip 内的 _失败明细.txt',
     ]}
   />

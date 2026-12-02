@@ -1,13 +1,16 @@
 import { createRequest } from './axiosRequest';
 import { getOmsBaseUrl } from './apiTarget';
+import { EXPORT_TIMEOUT } from './timeouts';
 
 // ==================== 本地/生产/本地2 环境切换 ====================
 // 渠道推广费用接口地址由 apiTarget.ts 统一管理，支持运行时切换：
 // window.__api.set('local1' | 'local2' | 'prod')
+// 该服务只被报表页（/report）使用，且「导出所有店铺统计费用」会按店铺批量取数，
+// 单店统计接口偶发较慢，统一放宽到导出超时，避免导出中途被 60 秒超时打断。
 const channelExtendCostRequest = createRequest(
   () => `${getOmsBaseUrl()}/finance/channel-extend-cost`,
   {
-    timeout: 1000 * 60,
+    timeout: EXPORT_TIMEOUT,
   },
 );
 
@@ -15,7 +18,7 @@ const channelExtendCostRequest = createRequest(
 const costCategoryStatLocalRequest = createRequest(
   () => `${getOmsBaseUrl()}/finance/channel-extend-cost`,
   {
-    timeout: 1000 * 60,
+    timeout: EXPORT_TIMEOUT,
   },
 );
 // ==================== 切换代码结束 ====================
