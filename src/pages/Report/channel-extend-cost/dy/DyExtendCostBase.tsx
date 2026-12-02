@@ -12,7 +12,12 @@ import { displayShopName } from '../common/shopNameMap';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import PromotionFeeBlock from '../shared/PromotionFeeBlock';
 import { usePromotionFee } from '../shared/usePromotionFee';
-import { LogicInfoPanel, ModalTitleWithLogic, LogicBreakdown } from '../shared/LogicInfoModal';
+import {
+  LogicInfoPanel,
+  ModalTitleWithLogic,
+  LogicBreakdown,
+  LogicBalanceSource,
+} from '../shared/LogicInfoModal';
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
 import { dyBizDescOf, dyColumnMetaOf, sortDyRowsByCategory } from './dyFeeMapping';
 
@@ -1272,121 +1277,107 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
           <LogicInfoPanel
             open={logicVisible}
             summary={
-              <LogicBreakdown
-                title="本店本月逐项拆解（每项 = 抖音费用明细表里的某一行或某列合计）"
-                groups={[
+              <LogicBalanceSource
+                rows={[
                   {
-                    title: '一、本期费用之一：明细表【合计】行的五个费用列',
-                    items: dySummary.feeItems.map((it) => ({
-                      label: it.label,
-                      value: it.value,
-                      hint: '明细表【合计】行对应列',
-                    })),
-                    subtotal: dySummary.feeColumnTotal,
-                    subtotalLabel: '五费用列合计',
+                    label: '账单月份',
+                    value: null,
+                    source: <>{currentYearMonth || '-'}（弹窗标题里的月份）</>,
                   },
                   {
-                    title: '二、本期费用之二：纯收支行的「支出金额（出账）」',
-                    items: dySummary.pureItems.map((it) => ({
-                      label: it.label,
-                      value: it.value,
-                      hint: '该行订单净收入与五个费用列都是 0.00，只剩收入/支出金额',
-                    })),
-                    subtotal: dySummary.pureExpenseTotal,
-                    subtotalLabel: '纯收支行合计（带负号直接相加）',
+                    label: '平台',
+                    value: null,
+                    source: <>固定「抖音」</>,
                   },
                   {
-                    title: '三、本期费用合计 = 上面两组相加',
-                    items: [
-                      { label: '① 五费用列合计', value: dySummary.feeColumnTotal },
-                      {
-                        label: '② 纯收支行「支出金额（出账）」合计',
-                        value: dySummary.pureExpenseTotal,
-                      },
-                      ...(dySummary.offsetItems.length > 0
-                        ? [
-                            {
-                              label: '③ 平台费用 / 推广费用行为正的冲减',
-                              value: dySummary.offsetItems.reduce((s, it) => s + it.value, 0),
-                            },
-                          ]
-                        : []),
-                    ],
-                    subtotal: dySummary.currentExpense,
-                    subtotalLabel: '= 本期费用',
-                    formula: (
-                      <>
-                        <div>
-                          五费用列合计 {dySummary.feeColumnTotal.toFixed(2)} + 纯收支合计（
-                          {dySummary.pureExpenseTotal.toFixed(2)}）
-                          {dySummary.offsetItems.length > 0
-                            ? ` + 冲减 ${dySummary.offsetItems
-                                .reduce((s, it) => s + it.value, 0)
-                                .toFixed(2)}`
-                            : ''}
-                        </div>
-                        <div>
-                          = {dySummary.feeColumnTotal.toFixed(2)} + (
-                          {dySummary.pureExpenseTotal.toFixed(2)})
-                          {dySummary.offsetItems.length > 0
-                            ? ` + ${dySummary.offsetItems
-                                .reduce((s, it) => s + it.value, 0)
-                                .toFixed(2)}`
-                            : ''}
-                          {' = '}
-                          <strong>{dySummary.currentExpense.toFixed(2)}</strong>
-                        </div>
-                      </>
+                    label: '账户名称',
+                    value: null,
+                    source: <>{currentShopName || '-'}（你点开的店铺行）</>,
+                  },
+                  {
+                    label: '期末余额',
+                    value: dySummary.endBalance,
+                    source: <>不在本弹窗计算：取「各渠道月账单」该店该月的期末余额</>,
+                  },
+                  {
+                    label: '上月余额',
+                    value: dySummary.lastMonthBalance,
+                    source: <>同上，取「各渠道月账单」的期初余额</>,
+                  },
+                  {
+                    label: '本期收款',
+                    value: dySummary.currentCollection,
+                    source: <>「抖音费用明细」最下面【合计】行的「订单净收入」列</>,
+                  },
+                  {
+                    label: '本期费用',
+                    value: dySummary.currentExpense,
+                    source: <>见下方「本期费用拆解」：合计行五费用列 + 纯收支行支出金额</>,
+                  },
+                  {
+                    label: '提现',
+                    value: dySummary.withdraw,
+                    source: <>「抖音费用明细」的「提现」行，取「支出金额（出账）」（负数）</>,
+                  },
+                  {
+                    label: '结息',
+                    value: dySummary.interest,
+                    source: <>固定 0（本期业务无结息）</>,
+                  },
+                  {
+                    label: '计算余额',
+                    value: dySummary.calculatedBalance,
+                    bold: true,
+                    source: (
+                      <>上月余额 + 本期收款 + 本期费用 + 提现 + 结息（逐项相加，见下方式子）</>
                     ),
                   },
                   {
-                    title: '四、本期收款：明细表【合计】行「订单净收入」的逐行来源',
-                    items: dySummary.incomeItems.map((it) => ({
-                      label: it.label,
-                      value: it.value,
-                    })),
-                    subtotal: dySummary.currentCollection,
-                    subtotalLabel: '= 本期收款',
+                    label: '校验',
+                    value: dySummary.checkDiff,
+                    check: true,
+                    source: <>计算余额 − 期末余额</>,
                   },
-                  {
-                    title: '五、提现',
-                    items: [
+                ]}
+                detail={
+                  <LogicBreakdown
+                    title="本期费用拆解（余额对账的「本期费用」由这两块相加）"
+                    groups={[
                       {
-                        label: '提现（明细表「提现」行）',
-                        value: dySummary.withdraw,
-                        hint: '取「支出金额（出账）」，负数',
+                        title: '一、明细表【合计】行的五个费用列',
+                        items: dySummary.feeItems.map((it) => ({
+                          label: it.label,
+                          value: it.value,
+                        })),
+                        subtotal: dySummary.feeColumnTotal,
+                        subtotalLabel: '五费用列合计',
                       },
-                    ],
-                  },
-                ]}
-                result={[
-                  { label: '上月余额', value: dySummary.lastMonthBalance },
-                  { label: '本期收款', value: dySummary.currentCollection },
-                  { label: '本期费用', value: dySummary.currentExpense },
-                  { label: '提现', value: dySummary.withdraw },
-                  { label: '结息', value: dySummary.interest },
-                  { label: '计算余额', value: dySummary.calculatedBalance, bold: true },
-                  { label: '期末余额', value: dySummary.endBalance },
-                  { label: '校验', value: dySummary.checkDiff, check: true },
-                ]}
+                      {
+                        title: '二、纯收支行的「支出金额（出账）」',
+                        items: dySummary.pureItems.map((it) => ({
+                          label: it.label,
+                          value: it.value,
+                        })),
+                        subtotal: dySummary.pureExpenseTotal,
+                        subtotalLabel: '纯收支行合计（带负号直接相加）',
+                      },
+                      {
+                        title: '三、合计',
+                        items: [
+                          { label: '① 五费用列合计', value: dySummary.feeColumnTotal },
+                          { label: '② 纯收支行合计', value: dySummary.pureExpenseTotal },
+                        ],
+                        subtotal: dySummary.currentExpense,
+                        subtotalLabel: '= 余额对账的「本期费用」',
+                      },
+                    ]}
+                    result={[]}
+                  />
+                }
               />
             }
           >
             <ul style={{ margin: 0, paddingLeft: 18 }}>
-              <li>
-                <strong>页面核对顺序</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>① 顶部「抖音余额对账」：记下 上月余额、期末余额。</div>
-                  <div>
-                    ② 下方「抖音费用明细（按业务分类）」：按第 1、2、3 点算 收款 / 费用 / 提现。
-                  </div>
-                  <div>
-                    ③ 计算余额 = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息（结息固定 0）。
-                  </div>
-                  <div>④ 校验 = 计算余额 − 期末余额；顶部「校验」列 0.00（绿色）即平。</div>
-                  <div>注：「汇总费用」表只用于看平台费用 / 推广费用，不参与校验。</div>
-                </div>
-              </li>
               <li>
                 <strong>一、本期收款</strong>
                 <div style={{ marginLeft: 16, lineHeight: 1.8 }}>

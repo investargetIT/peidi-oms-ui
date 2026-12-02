@@ -299,6 +299,95 @@ export const LogicInfoSplitLayout: React.FC<LogicInfoSplitLayoutProps> = ({
 const formatLogicValue = (value: number | null | undefined) =>
   typeof value === 'number' ? value.toFixed(2) : '-';
 
+export interface LogicBalanceSourceRow {
+  /** 余额对账表的列名，如「本期收款」 */
+  label: string;
+  /** 本月实际值；null / undefined 显示 - */
+  value: number | null | undefined;
+  /** 取值位置：这一列的数是从左边哪里来的（一句话指路） */
+  source: React.ReactNode;
+  /** 校验列：|值| < 0.001 绿色 0.00，否则红色实际值 */
+  check?: boolean;
+  /** 是否加粗（计算余额 / 校验建议加粗） */
+  bold?: boolean;
+}
+
+export interface LogicBalanceSourceProps {
+  /** 余额对账的逐列出处 */
+  rows: LogicBalanceSourceRow[];
+  /** 复合项展开（如本期费用由哪几块组成），无则不展示 */
+  detail?: React.ReactNode;
+  title?: string;
+}
+
+/**
+ * 「余额对账每一个数的出处」表：
+ * 一行 = 余额对账的一列，值 = 本月实时数，「取值位置」指到左边具体区块/列。
+ *
+ * 面向客户：打开说明就能看清每个数字从哪张表、哪一列来，不用自己反推。
+ */
+export const LogicBalanceSource: React.FC<LogicBalanceSourceProps> = ({
+  rows,
+  detail,
+  title = '余额对账每个数是怎么来的',
+}) => {
+  const cell: React.CSSProperties = { border: '1px solid #e8e8e8', padding: '3px 8px' };
+  return (
+    <div style={{ margin: '2px 0 8px' }}>
+      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>{title}</div>
+      <table
+        style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, background: '#fff' }}
+      >
+        <thead>
+          <tr>
+            {['余额对账列', '本月值', '取值位置（左侧哪张表）'].map((col, index) => (
+              <th
+                key={col}
+                style={{
+                  ...cell,
+                  background: '#fafafa',
+                  textAlign: index === 1 ? 'right' : 'left',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {col}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const balanced =
+              row.check && typeof row.value === 'number' && Math.abs(row.value) < 0.001;
+            const display = row.check && balanced ? '0.00' : formatLogicValue(row.value);
+            return (
+              <tr key={row.label}>
+                <td style={{ ...cell, fontWeight: row.bold || row.check ? 600 : 400 }}>
+                  {row.label}
+                </td>
+                <td
+                  style={{
+                    ...cell,
+                    textAlign: 'right',
+                    whiteSpace: 'nowrap',
+                    fontWeight: row.bold || row.check ? 600 : 400,
+                    color: row.check ? (balanced ? 'green' : 'red') : undefined,
+                  }}
+                >
+                  {display}
+                </td>
+                <td style={{ ...cell, color: '#595959', lineHeight: 1.6 }}>{row.source}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {detail ? <div style={{ marginTop: 6 }}>{detail}</div> : null}
+    </div>
+  );
+};
+
 export interface LogicMappingTableProps {
   /** 折叠标题，默认「完整映射表」 */
   title?: string;

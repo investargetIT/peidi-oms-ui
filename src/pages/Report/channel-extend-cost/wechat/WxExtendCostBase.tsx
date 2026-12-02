@@ -14,8 +14,8 @@ import {
   LogicInfoSplitLayout,
   ModalTitleWithLogic,
   LogicBreakdown,
-  formatSignedValue,
   LogicMappingTable,
+  LogicBalanceSource,
 } from '../shared/LogicInfoModal';
 import { WX_WM_MAPPING_ROWS } from '../common/wxWmCategoryConfig';
 import { buildWxStat } from './batchStatBuilder';
@@ -394,63 +394,99 @@ const WxExtendCostBase: React.FC<WxExtendCostBaseProps> = ({
           logicOpen={logicVisible}
           onClose={() => setLogicVisible(false)}
           summary={
-            <LogicBreakdown
-              title="本店本月逐项拆解（每项 = 明细表该行「金额」）"
-              groups={[
+            <LogicBalanceSource
+              rows={[
                 {
-                  title: '一、本期收款：明细表「分类」=收款 的各行',
-                  items: wxSummary.collectionItems,
-                  subtotal: wxSummary.currentCollection,
-                  subtotalLabel: '本期收款',
+                  label: '账单月份',
+                  value: null,
+                  source: <>{currentYearMonth || '-'}（弹窗标题里的月份）</>,
+                },
+                { label: '平台', value: null, source: <>固定「微信」</> },
+                {
+                  label: '账户名称',
+                  value: null,
+                  source: <>{currentShopName || '-'}（你点开的店铺行）</>,
                 },
                 {
-                  title: '二、本期费用：明细表「分类」为其余各值的行',
-                  items: wxSummary.expenseItems,
-                  subtotal: wxSummary.currentExpense,
-                  subtotalLabel: '本期费用',
+                  label: '期末余额',
+                  value: wxSummary.endBalance,
+                  source: <>不在本弹窗计算：取「各渠道月账单」该店该月的期末余额</>,
                 },
                 {
-                  title: '三、提现',
-                  items: wxSummary.withdrawItems,
-                  subtotal: wxSummary.withdraw,
-                  subtotalLabel: '提现',
+                  label: '上月余额',
+                  value: wxSummary.lastMonthBalance,
+                  source: <>同上，取「各渠道月账单」的期初余额</>,
+                },
+                {
+                  label: '本期收款',
+                  value: wxSummary.currentCollection,
+                  source: <>「微信费用统计」中「分类」=收款 的各行「金额」相加</>,
+                },
+                {
+                  label: '本期费用',
+                  value: wxSummary.currentExpense,
+                  source: (
+                    <>见下方拆解：「微信费用统计」中「分类」不是收款/提现 的各行「金额」相加</>
+                  ),
+                },
+                {
+                  label: '提现',
+                  value: wxSummary.withdraw,
+                  source: <>「微信费用统计」中「分类」=提现 的各行「金额」相加</>,
+                },
+                { label: '结息', value: wxSummary.interest, source: <>固定 0</> },
+                {
+                  label: '计算余额',
+                  value: wxSummary.calculatedBalance,
+                  bold: true,
+                  source: <>上月余额 + 本期收款 + 本期费用 + 提现 + 结息（见下方式子）</>,
+                },
+                {
+                  label: '校验',
+                  value: wxSummary.checkDiff,
+                  check: true,
+                  source: <>计算余额 − 期末余额</>,
                 },
               ]}
-              result={[
-                { label: '上月余额', value: wxSummary.lastMonthBalance },
-                { label: '本期收款', value: wxSummary.currentCollection },
-                { label: '本期费用', value: wxSummary.currentExpense },
-                { label: '提现', value: wxSummary.withdraw },
-                { label: '结息', value: wxSummary.interest },
-                { label: '计算余额', value: wxSummary.calculatedBalance, bold: true },
-                { label: '期末余额', value: wxSummary.endBalance },
-                { label: '校验', value: wxSummary.checkDiff, check: true },
-              ]}
-              totalFormula={
-                <>
-                  {formatSignedValue(wxSummary.lastMonthBalance)}（上月） +{' '}
-                  {formatSignedValue(wxSummary.currentCollection)}（收款） +{' '}
-                  {formatSignedValue(wxSummary.currentExpense)}（费用） +{' '}
-                  {formatSignedValue(wxSummary.withdraw)}（提现） +{' '}
-                  {formatSignedValue(wxSummary.interest)}（结息） ={' '}
-                  {formatSignedValue(wxSummary.calculatedBalance)}（计算余额）
-                </>
+              detail={
+                <LogicBreakdown
+                  title="余额对账的「本期收款 / 本期费用 / 提现」由这些明细相加"
+                  groups={[
+                    {
+                      title: '一、本期收款明细',
+                      items: wxSummary.collectionItems.map((it) => ({
+                        label: it.label,
+                        value: it.value,
+                      })),
+                      subtotal: wxSummary.currentCollection,
+                      subtotalLabel: '= 余额对账「本期收款」',
+                    },
+                    {
+                      title: '二、本期费用：明细表「分类」不是收款/提现 的各行',
+                      items: wxSummary.expenseItems.map((it) => ({
+                        label: it.label,
+                        value: it.value,
+                      })),
+                      subtotal: wxSummary.currentExpense,
+                      subtotalLabel: '= 余额对账「本期费用」',
+                    },
+                    {
+                      title: '三、提现明细',
+                      items: wxSummary.withdrawItems.map((it) => ({
+                        label: it.label,
+                        value: it.value,
+                      })),
+                      subtotal: wxSummary.withdraw,
+                      subtotalLabel: '= 余额对账「提现」',
+                    },
+                  ]}
+                  result={[]}
+                />
               }
             />
           }
           note={
             <ul style={{ margin: 0, paddingLeft: 18 }}>
-              <li>
-                <strong>页面核对顺序</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>① 顶部「微信余额对账」：记下 上月余额、期末余额。</div>
-                  <div>② 下方「微信费用统计」：按第 1 点算 收款 / 费用 / 提现。</div>
-                  <div>
-                    ③ 计算余额 = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息（结息固定 0）。
-                  </div>
-                  <div>④ 校验 = 计算余额 − 期末余额；顶部「校验」列 0.00（绿色）即平。</div>
-                </div>
-              </li>
               <li>
                 <strong>一、明细表怎么取数（看「分类」+「金额」）</strong>
                 <div style={{ marginLeft: 16, lineHeight: 1.8 }}>

@@ -15,7 +15,7 @@ import {
   LogicInfoSplitLayout,
   ModalTitleWithLogic,
   LogicBreakdown,
-  formatSignedValue,
+  LogicBalanceSource,
   LogicMappingTable,
 } from '../shared/LogicInfoModal';
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
@@ -793,129 +793,123 @@ const JdExtendCostPanel: React.FC = () => {
           logicOpen={logicVisible}
           onClose={() => setLogicVisible(false)}
           summary={
-            <LogicBreakdown
-              title="本店本月逐项拆解（数据来自下方两张表）"
-              groups={[
+            <LogicBalanceSource
+              rows={[
                 {
-                  title: '一、收款：收款基数（账单收支计算列表「总计行」各列）',
-                  items: jdBalanceSummary[0]?.collectionBaseItems || [],
-                  subtotal: (jdBalanceSummary[0]?.collectionBaseItems || []).reduce(
-                    (s, it) => s + it.value,
-                    0,
-                  ),
-                  subtotalLabel: '收款基数',
+                  label: '账单月份',
+                  value: null,
+                  source: <>{currentYearMonth || '-'}（弹窗标题里的月份）</>,
+                },
+                { label: '平台', value: null, source: <>固定「京东」</> },
+                {
+                  label: '账户名称',
+                  value: null,
+                  source: <>{currentShopName || '-'}（你点开的店铺行）</>,
                 },
                 {
-                  title: '二、收款：扣减项（京东钱包支出分类统计，已取负）',
-                  items: jdBalanceSummary[0]?.collectionDeductItems || [],
-                  subtotal: (jdBalanceSummary[0]?.collectionDeductItems || []).reduce(
-                    (s, it) => s + it.value,
-                    0,
-                  ),
-                  subtotalLabel: '扣减合计',
-                  formula: (
+                  label: '期末余额',
+                  value: jdBalanceSummary[0]?.endBalance,
+                  source: <>不在本弹窗计算：取「各渠道月账单」该店该月的期末余额</>,
+                },
+                {
+                  label: '上月余额',
+                  value: jdBalanceSummary[0]?.lastMonthBalance,
+                  source: <>同上，取「各渠道月账单」的期初余额</>,
+                },
+                {
+                  label: '收款',
+                  value: jdBalanceSummary[0]?.collection,
+                  source: (
                     <>
-                      {(jdBalanceSummary[0]?.collectionBaseItems || [])
-                        .reduce((s, it) => s + it.value, 0)
-                        .toFixed(2)}
-                      （收款基数） +{' '}
-                      {(jdBalanceSummary[0]?.collectionDeductItems || [])
-                        .reduce((s, it) => s + it.value, 0)
-                        .toFixed(2)}
-                      （扣减） ={' '}
-                      <strong>{formatSignedValue(jdBalanceSummary[0]?.collection ?? 0)}</strong>
-                      （收款）
+                      收款基数 − 扣减项，明细见下方拆解（账单收支计算列表「总计行」+
+                      京东钱包支出分类统计）
                     </>
                   ),
                 },
-                {
-                  title: '三、本期费用：费用基数（总计行各列）',
-                  items: jdBalanceSummary[0]?.expenseJd1Items || [],
-                  subtotal: (jdBalanceSummary[0]?.expenseJd1Items || []).reduce(
-                    (s, it) => s + it.value,
-                    0,
-                  ),
-                  subtotalLabel: '费用基数',
-                },
-                {
-                  title: '四、本期费用：钱包扣减（京东联盟 / 运营服务费，已取负）',
-                  items: jdBalanceSummary[0]?.expenseJd2Items || [],
-                  subtotal: (jdBalanceSummary[0]?.expenseJd2Items || []).reduce(
-                    (s, it) => s + it.value,
-                    0,
-                  ),
-                  subtotalLabel: '扣减合计',
-                  formula: (
-                    <>
-                      {(jdBalanceSummary[0]?.expenseJd1Items || [])
-                        .reduce((s, it) => s + it.value, 0)
-                        .toFixed(2)}
-                      （费用基数） +{' '}
-                      {(jdBalanceSummary[0]?.expenseJd2Items || [])
-                        .reduce((s, it) => s + it.value, 0)
-                        .toFixed(2)}
-                      （扣减） ={' '}
-                      <strong>
-                        {formatSignedValue(jdBalanceSummary[0]?.currentPeriodExpense ?? 0)}
-                      </strong>
-                      （本期费用）
-                    </>
-                  ),
-                },
-                {
-                  title: '五、提现',
-                  items: [
-                    {
-                      label: '提现（京东钱包支出分类统计）',
-                      value: jdBalanceSummary[0]?.withdraw,
-                    },
-                  ],
-                },
-              ]}
-              result={[
-                { label: '上月余额', value: jdBalanceSummary[0]?.lastMonthBalance },
-                { label: '收款', value: jdBalanceSummary[0]?.collection },
                 {
                   label: '本期费用',
                   value: jdBalanceSummary[0]?.currentPeriodExpense,
+                  source: <>费用基数 − 钱包扣减，明细见下方拆解</>,
                 },
-                { label: '提现', value: jdBalanceSummary[0]?.withdraw },
                 {
-                  label: '校验 = 期末 −（上月 + 本期费用 + 收款 − 提现）',
+                  label: '提现',
+                  value: jdBalanceSummary[0]?.withdraw,
+                  source: <>「京东钱包支出分类统计」里的「提现」金额</>,
+                },
+                {
+                  label: '校验',
                   value: jdBalanceSummary[0]?.checkSum,
                   check: true,
+                  source: (
+                    <>期末余额 −（上月余额 + 本期费用 + 收款 − 提现），注意方向与其他平台相反</>
+                  ),
                 },
-                { label: '期末余额', value: jdBalanceSummary[0]?.endBalance },
                 {
-                  label: '本月入账（只展示，不参与校验）',
+                  label: '本月入账',
                   value: jdBalanceSummary[0]?.currentMonthIn,
+                  source: (
+                    <>账单收支计算列表「总计行」总计 − 钱包支出的扣减项；只展示，不参与校验</>
+                  ),
                 },
               ]}
-              totalFormula={
-                <>
-                  {formatSignedValue(jdBalanceSummary[0]?.endBalance ?? 0)}（期末） −（
-                  {formatSignedValue(jdBalanceSummary[0]?.lastMonthBalance ?? 0)}（上月） +{' '}
-                  {formatSignedValue(jdBalanceSummary[0]?.currentPeriodExpense ?? 0)}
-                  （本期费用） + {formatSignedValue(jdBalanceSummary[0]?.collection ?? 0)}（收款） −
-                  {formatSignedValue(jdBalanceSummary[0]?.withdraw ?? 0)}（提现））={' '}
-                  {formatSignedValue(jdBalanceSummary[0]?.checkSum ?? 0)}（校验）
-                </>
+              detail={
+                <LogicBreakdown
+                  title="余额对账的「收款 / 本期费用 / 提现」由这些明细相加"
+                  groups={[
+                    {
+                      title: '一、收款：收款基数（账单收支计算列表「总计行」各列）',
+                      items: jdBalanceSummary[0]?.collectionBaseItems || [],
+                      subtotal: (jdBalanceSummary[0]?.collectionBaseItems || []).reduce(
+                        (sum, it) => sum + it.value,
+                        0,
+                      ),
+                      subtotalLabel: '收款基数',
+                    },
+                    {
+                      title: '二、收款：扣减项（京东钱包支出分类统计，已取负）',
+                      items: jdBalanceSummary[0]?.collectionDeductItems || [],
+                      subtotal:
+                        (jdBalanceSummary[0]?.collectionBaseItems || []).reduce(
+                          (sum, it) => sum + it.value,
+                          0,
+                        ) +
+                        (jdBalanceSummary[0]?.collectionDeductItems || []).reduce(
+                          (sum, it) => sum + it.value,
+                          0,
+                        ),
+                      subtotalLabel: '= 余额对账「收款」',
+                    },
+                    {
+                      title: '三、本期费用：费用基数（总计行各列）',
+                      items: jdBalanceSummary[0]?.expenseJd1Items || [],
+                      subtotal: (jdBalanceSummary[0]?.expenseJd1Items || []).reduce(
+                        (sum, it) => sum + it.value,
+                        0,
+                      ),
+                      subtotalLabel: '费用基数',
+                    },
+                    {
+                      title: '四、本期费用：钱包扣减（京东联盟 / 运营服务费，已取负）',
+                      items: jdBalanceSummary[0]?.expenseJd2Items || [],
+                      subtotal:
+                        (jdBalanceSummary[0]?.expenseJd1Items || []).reduce(
+                          (sum, it) => sum + it.value,
+                          0,
+                        ) +
+                        (jdBalanceSummary[0]?.expenseJd2Items || []).reduce(
+                          (sum, it) => sum + it.value,
+                          0,
+                        ),
+                      subtotalLabel: '= 余额对账「本期费用」',
+                    },
+                  ]}
+                  result={[]}
+                />
               }
             />
           }
           note={
             <ul style={{ margin: 0, paddingLeft: 18 }}>
-              <li>
-                <strong>页面核对顺序</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>① 顶部「京东余额对账」：记下 上月余额、期末余额。</div>
-                  <div>
-                    ②
-                    展开「京东账单收支计算列表」，看最底部「总计行」；再对照「京东钱包支出分类统计」。
-                  </div>
-                  <div>③ 按第 1、2 点算 收款 / 本期费用 / 提现，再代入第 4 点公式。</div>
-                </div>
-              </li>
               <li>
                 <strong>一、收款怎么取（看两个表）</strong>
                 <div style={{ marginLeft: 16, lineHeight: 1.8 }}>

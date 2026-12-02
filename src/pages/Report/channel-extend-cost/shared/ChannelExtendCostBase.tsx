@@ -17,7 +17,7 @@ import {
   LogicInfoSplitLayout,
   ModalTitleWithLogic,
   LogicBreakdown,
-  formatSignedValue,
+  LogicBalanceSource,
 } from './LogicInfoModal';
 import PromotionFeeLogicNote from './PromotionFeeLogicNote';
 
@@ -445,72 +445,97 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
           logicOpen={logicVisible}
           onClose={() => setLogicVisible(false)}
           summary={
-            <LogicBreakdown
-              title="本店本月逐项拆解（每项 = 明细表该行「计算结果」列）"
-              groups={[
+            <LogicBalanceSource
+              rows={[
                 {
-                  title: '一、本期收款：明细表浅绿色行',
-                  items: (statResult.summary.breakdown?.collection || []).map((it) => ({
-                    label: it.label,
-                    value: it.value,
-                  })),
-                  subtotal: statResult.summary.currentCollection,
-                  subtotalLabel: '本期收款',
+                  label: '账单月份',
+                  value: null,
+                  source: <>{currentYearMonth || '-'}（弹窗标题里的月份）</>,
+                },
+                { label: '平台', value: null, source: <>固定「拼多多」</> },
+                {
+                  label: '账户名称',
+                  value: null,
+                  source: <>{currentShopName || '-'}（你点开的店铺行）</>,
                 },
                 {
-                  title: '二、本期费用：明细表浅橙色行',
-                  items: (statResult.summary.breakdown?.expense || []).map((it) => ({
-                    label: it.label,
-                    value: it.value,
-                  })),
-                  subtotal: statResult.summary.currentExpense,
-                  subtotalLabel: '本期费用',
+                  label: '期末余额',
+                  value: statResult.summary.endBalance,
+                  source: <>不在本弹窗计算：取「各渠道月账单」该店该月的期末余额</>,
                 },
                 {
-                  title: '三、提现：明细表浅蓝色行',
-                  items: (statResult.summary.breakdown?.withdraw || []).map((it) => ({
-                    label: it.label,
-                    value: it.value,
-                  })),
-                  subtotal: statResult.summary.withdraw,
-                  subtotalLabel: '提现',
+                  label: '上月余额',
+                  value: statResult.summary.lastMonthBalance,
+                  source: <>同上，取「各渠道月账单」的期初余额</>,
+                },
+                {
+                  label: '本期收款',
+                  value: statResult.summary.currentCollection,
+                  source: <>明细表浅绿色行（收款类业务编码）的「计算结果」相加</>,
+                },
+                {
+                  label: '本期费用',
+                  value: statResult.summary.currentExpense,
+                  source: <>见下方拆解：明细表浅橙色行（扣款类业务编码）的「计算结果」相加</>,
+                },
+                {
+                  label: '提现',
+                  value: statResult.summary.withdraw,
+                  source: <>明细表浅蓝色行（提现类业务编码）的「计算结果」相加</>,
+                },
+                { label: '结息', value: statResult.summary.interest, source: <>固定 0</> },
+                {
+                  label: '计算余额',
+                  value: statResult.summary.calculatedBalance,
+                  bold: true,
+                  source: <>上月余额 + 本期收款 + 本期费用 + 提现 + 结息（见下方式子）</>,
+                },
+                {
+                  label: '校验',
+                  value: statResult.summary.checkDiff,
+                  check: true,
+                  source: <>计算余额 − 期末余额</>,
                 },
               ]}
-              result={[
-                { label: '上月余额', value: statResult.summary.lastMonthBalance },
-                { label: '本期收款', value: statResult.summary.currentCollection },
-                { label: '本期费用', value: statResult.summary.currentExpense },
-                { label: '提现', value: statResult.summary.withdraw },
-                { label: '结息', value: statResult.summary.interest },
-                { label: '计算余额', value: statResult.summary.calculatedBalance, bold: true },
-                { label: '期末余额', value: statResult.summary.endBalance },
-                { label: '校验', value: statResult.summary.checkDiff, check: true },
-              ]}
-              totalFormula={
-                <>
-                  {formatSignedValue(statResult.summary.lastMonthBalance)}（上月） +{' '}
-                  {formatSignedValue(statResult.summary.currentCollection)}（收款） +{' '}
-                  {formatSignedValue(statResult.summary.currentExpense)}（费用） +{' '}
-                  {formatSignedValue(statResult.summary.withdraw)}（提现） +{' '}
-                  {formatSignedValue(statResult.summary.interest)}（结息） ={' '}
-                  {formatSignedValue(statResult.summary.calculatedBalance)}（计算余额）
-                </>
+              detail={
+                <LogicBreakdown
+                  title="余额对账的「本期收款 / 本期费用 / 提现」由这些明细相加"
+                  groups={[
+                    {
+                      title: '一、本期收款明细',
+                      items: (statResult.summary.breakdown?.collection || []).map((it) => ({
+                        label: it.label,
+                        value: it.value,
+                      })),
+                      subtotal: statResult.summary.currentCollection,
+                      subtotalLabel: '= 余额对账「本期收款」',
+                    },
+                    {
+                      title: '二、本期费用：明细表浅橙色行的「计算结果」',
+                      items: (statResult.summary.breakdown?.expense || []).map((it) => ({
+                        label: it.label,
+                        value: it.value,
+                      })),
+                      subtotal: statResult.summary.currentExpense,
+                      subtotalLabel: '= 余额对账「本期费用」',
+                    },
+                    {
+                      title: '三、提现明细',
+                      items: (statResult.summary.breakdown?.withdraw || []).map((it) => ({
+                        label: it.label,
+                        value: it.value,
+                      })),
+                      subtotal: statResult.summary.withdraw,
+                      subtotalLabel: '= 余额对账「提现」',
+                    },
+                  ]}
+                  result={[]}
+                />
               }
             />
           }
           note={
             <ul style={{ margin: 0, paddingLeft: 18 }}>
-              <li>
-                <strong>页面核对顺序</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>① 顶部「余额对账」：记下 上月余额、期末余额。</div>
-                  <div>② 下方「业务编码明细」：按第 1 点算 收款 / 费用 / 提现。</div>
-                  <div>
-                    ③ 计算余额 = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息（结息固定 0）。
-                  </div>
-                  <div>④ 校验 = 计算余额 − 期末余额；顶部「校验」列 0.00（绿色）即平。</div>
-                </div>
-              </li>
               <li>
                 <strong>一、明细表怎么取数（看行底色 + 「计算结果」列）</strong>
                 <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
