@@ -1,5 +1,5 @@
 import type { FinanceDyCostStatVo } from '@/services/channelExtendCostApi';
-import { dyBizDescOf, dyColumnMetaOf } from './dyFeeMapping';
+import { dyBizDescOf, dyColumnMetaOf, dyOutgoOf } from './dyFeeMapping';
 
 /**
  * 抖音 - 批量导出统计计算
@@ -127,7 +127,7 @@ export function getDyCategoryMeta(
 /**
  * 抖音费用统计各明细列纵向合计（每列 = 所有分类该列金额之和），
  * 作为表格的合计行展示，便于核对「汇总各费用项」。
- * 右端两列合计：收入金额 = 各分类首层 value 正数之和；支出金额 = 负数之和。
+ * 右端两列合计：收入金额 = 各分类首层 value 正数之和；支出金额 = 各分类 value 负数之和。
  */
 export function getDySummaryRow(
   data: FinanceDyCostStatVo[],
@@ -156,7 +156,8 @@ export function getDySummaryRow(
     });
     const v = typeof cat.value === 'number' ? cat.value : 0;
     if (v > 0) incomeSum += v;
-    if (v < 0) expenseSum += v;
+    // 支出金额（出账）：取动账金额为负的部分
+    expenseSum += dyOutgoOf(v);
   });
   acc['收入金额'] = incomeSum;
   acc['支出金额'] = expenseSum;
@@ -259,8 +260,7 @@ export function getDyBalanceSummary(args: {
     if (typeof n !== 'number') return 0;
     return n < 0 ? n : -n;
   };
-  const outgoOf = (cat: FinanceDyCostStatVo | undefined) =>
-    cat && typeof cat.value === 'number' && cat.value < 0 ? cat.value : 0;
+  const outgoOf = (cat: FinanceDyCostStatVo | undefined) => (cat ? dyOutgoOf(cat.value) : 0);
   let expenseTotal = 0;
   ['平台服务费', '佣金', '服务商佣金', '招商服务费', '站外推广费'].forEach((key) => {
     expenseTotal += asNegative(summaryRow[key]);
@@ -280,12 +280,14 @@ export function getDyBalanceSummary(args: {
       }
     },
   );
-  // 分类为 平台费用 / 推广费用 的各行：其收入金额（入账，首层 value 为正的部分）计入本期费用（冲减）
+  // 分类为 平台费用 / 推广费用 的各行：其收入金额（入账，首层 value 为正的部分）计入本期费用（冲减）；
+  // 纯收支行（如权益保险）的收入已在「本期收款」计入，这里跳过，避免重复计算
   data.forEach((cat) => {
     const name = cat.name || '';
     if (!name) return;
     const category = dyBizDescOf(name).category;
     if (category !== '平台费用' && category !== '推广费用') return;
+    if (categoryMeta.get(name)?.pure) return;
     const v = typeof cat.value === 'number' ? cat.value : 0;
     if (v > 0) expenseTotal += v;
   });

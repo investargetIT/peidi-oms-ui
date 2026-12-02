@@ -20,6 +20,14 @@ import {
 } from '../shared/LogicInfoModal';
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
 import JdBatchExportButton from './BatchExportButton';
+import {
+  JD1_CATEGORY_MAPPING,
+  SORTED_JD1_CATEGORY_MAPPING,
+  MERGED_INTO_COMMISSION_DESCS,
+  FORCED_SHOW_DESCS,
+  isJdOperationFeeFromJd2,
+  jdCategorySourceOf,
+} from './jdCategoryConfig';
 
 /**
  * 京东 - 渠道推广费用
@@ -31,62 +39,6 @@ import JdBatchExportButton from './BatchExportButton';
  * 响应：{ jd2ExpenseStat: 钱包支出分类, jd1CalculateStat: 账单收支计算 }
  */
 
-// 费用分类统计：取「京东账单收支计算列表」总计行每列的合计，
-// 按 分类/管报名称/业务描述 归类展示（样式参考拼多多费用统计弹窗）
-// source: 'jd2' 表示该行金额不从账单收支取，改从「京东钱包支出分类统计」对应分类取
-// sumDescs: 金额 = 账单收支总计行这些业务描述列之和（desc 仅作展示名，如佣金 = 佣金 + 价保返佣）
-const JD1_CATEGORY_MAPPING: {
-  major: string;
-  category: string;
-  desc: string;
-  source?: 'jd2';
-  sumDescs?: string[];
-}[] = [
-  { major: '推广费', category: '京东联盟', desc: '京东联盟', source: 'jd2' },
-  { major: '平台费用', category: '交易服务费', desc: '交易服务费' },
-  { major: '平台费用', category: '白条', desc: '代收白条网络推广技术服务费' },
-  { major: '平台费用', category: '佣金', desc: '佣金', sumDescs: ['佣金', '价保返佣'] },
-  { major: '平台费用', category: '直营服务费', desc: '直营服务费' },
-  { major: '平台费用', category: '运营服务费', desc: '运营服务费' },
-  { major: '平台费用', category: '中转履约服务费', desc: '中转履约服务费' },
-  { major: '其他', category: '其他', desc: '货款' },
-  { major: '平台费用', category: '运费险', desc: '运费保险服务费' },
-  { major: '平台费用', category: '京豆', desc: '随单送的京豆' },
-  { major: '其他', category: '其他', desc: '平台券价保补贴' },
-  { major: '其他', category: '其他', desc: '平台券价保补贴佣金' },
-  { major: '其他', category: '其他', desc: '代收配送费' },
-  { major: '其他', category: '其他', desc: '综合违约金' },
-];
-
-// 已合并进「佣金」行的业务描述：不单独展示，也不再作为兜底列追加到末尾
-const MERGED_INTO_COMMISSION_DESCS = ['价保返佣'];
-
-// 即使当月无对应业务描述列也必须展示的行（金额显示 '-'）
-const FORCED_SHOW_DESCS = ['交易服务费', '直营服务费', '运营服务费'];
-
-// 按「第一层分类 → 第二层管报名称」排序后的映射（相同层的行排在一起，合并才连续），
-// 组间顺序按清单首次出现先后（稳定排序，组内保持原相对顺序）。
-// 表格数据行与「计算逻辑说明」里的清单共用这一份排序结果，保证两边展示顺序一致。
-const SORTED_JD1_CATEGORY_MAPPING = (() => {
-  const majorOrder: Record<string, number> = {};
-  const categoryOrder: Record<string, number> = {};
-  JD1_CATEGORY_MAPPING.forEach((m) => {
-    if (majorOrder[m.major] === undefined) {
-      majorOrder[m.major] = Object.keys(majorOrder).length;
-    }
-    const catKey = `${m.major}-${m.category}`;
-    if (categoryOrder[catKey] === undefined) {
-      categoryOrder[catKey] = Object.keys(categoryOrder).length;
-    }
-  });
-  return JD1_CATEGORY_MAPPING.map((m, originIndex) => ({ ...m, originIndex })).sort(
-    (a, b) =>
-      majorOrder[a.major] - majorOrder[b.major] ||
-      categoryOrder[`${a.major}-${a.category}`] - categoryOrder[`${b.major}-${b.category}`] ||
-      a.originIndex - b.originIndex,
-  );
-})();
-
 const JdExtendCostPanel: React.FC = () => {
   // 跟踪 Base 搜索栏当前选中的年月，供「批量导出」按钮展示当前月份
   const [exportYearMonth, setExportYearMonth] = useState<string>(
@@ -96,6 +48,7 @@ const JdExtendCostPanel: React.FC = () => {
   const [modalVisible, setModalVisible] = useState(false);
   const [logicVisible, setLogicVisible] = useState(false);
   const [currentShopName, setCurrentShopName] = useState<string>('');
+  const [currentShopId, setCurrentShopId] = useState<number | null>(null);
   const [currentYearMonth, setCurrentYearMonth] = useState<string>('');
   const [modalLoading, setModalLoading] = useState(false);
   const [jd2Data, setJd2Data] = useState<FinanceJd2ExpenseStatVo[]>([]);
@@ -171,6 +124,7 @@ const JdExtendCostPanel: React.FC = () => {
       return true;
     }
     setCurrentShopName(displayShopName(params.wdtName) || '');
+    setCurrentShopId(params.shopId);
     setCurrentYearMonth(params.yearMonth);
     setJd1Data([]);
     setJd2Data([]);
@@ -186,6 +140,7 @@ const JdExtendCostPanel: React.FC = () => {
   const handleCloseModal = () => {
     setModalVisible(false);
     setLogicVisible(false);
+    setCurrentShopId(null);
     setJd1Data([]);
     setJd2Data([]);
     setLastMonthJd1CalculateStat([]);
@@ -455,7 +410,7 @@ const JdExtendCostPanel: React.FC = () => {
       // source === 'jd2' 的行（推广费-京东联盟）金额改从「京东钱包支出分类统计」对应分类取；
       // sumDescs 的行金额 = 这些业务描述列之和（佣金 = 总计的佣金 + 总计的价保返佣）
       let amount: number | undefined;
-      if (m.source === 'jd2') {
+      if (jdCategorySourceOf(m, currentShopId) === 'jd2') {
         const jd2Row = pivotedJd2Data[0];
         amount = jd2Row && typeof jd2Row[m.desc] === 'number' ? jd2Row[m.desc] : undefined;
       } else if (Array.isArray(m.sumDescs) && m.sumDescs.length > 0) {
@@ -512,7 +467,7 @@ const JdExtendCostPanel: React.FC = () => {
 
     return { rows, majorCount, categoryCount, majorFirstIndex, categoryFirstIndex };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jd1SummaryRow, jd1BusinessDescList, pivotedJd2Data]);
+  }, [jd1SummaryRow, jd1BusinessDescList, pivotedJd2Data, currentShopId]);
 
   const jdBalanceSummary = useMemo(() => {
     // 取 jd2 透视后那 1 行（pivotedJd2Data[0]），从中拿 5 个扣减项的金额
@@ -909,70 +864,87 @@ const JdExtendCostPanel: React.FC = () => {
             />
           }
           note={
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              <li>
-                <strong>
-                  一、明细表怎么取数（看「京东钱包支出分类统计」+「账单收支计算列表」）
-                </strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>
-                    · <strong>收款</strong> = 收款基数 − 扣减项。 收款基数 = 总计行的 代收配送费 +
-                    货款 + 价保扣款 + 平台券价保补贴 + 平台券价保补贴佣金 + 售后卖家赔付费 +
-                    综合违约金； 扣减项 = 钱包支出分类统计里的 直赔代扣 + 违约金 + 价保 + 售后 +
-                    先行赔付 + 挽单补偿险。
-                  </div>
-                  <div>
-                    · <strong>本期费用</strong> = 费用基数 − 京东联盟 − 运营服务费。 费用基数 =
-                    总计行的 代收白条网络推广技术服务费 + 交易服务费 + 随单送的京豆 + 运费保险服务费
-                    + 价保返佣 + 佣金 + 直营服务费 + 商品保险服务费 + 智能礼金新客推广费 +
-                    中转履约服务费；京东联盟、运营服务费取钱包支出分类统计。
-                  </div>
-                  <div>
-                    · <strong>提现</strong> = 「京东钱包支出分类统计」里的「提现」金额。
-                  </div>
-                  <div>
-                    · <strong>本月入账</strong> = 总计行「总计」− 钱包支出的
-                    提现、京东联盟、违约金、其他、价保、直赔代扣、售后、先行赔付、挽单补偿险、逆向价保险、运营服务费；只展示，不参与校验。
-                  </div>
-                  <div>
-                    · 页面上没有出现的列按 0 算；页面金额本身带正负号，直接按上面的加 /
-                    减符号代入，不要取绝对值。
-                  </div>
-                  <div style={{ color: '#cf1322' }}>
-                    注意：下方「费用分类统计」表含「其他」类（货款等），不要整表加总当本期费用。
-                  </div>
+            <>
+              {isJdOperationFeeFromJd2(currentShopId) && (
+                <div
+                  style={{
+                    color: '#cf1322',
+                    fontSize: 22,
+                    fontWeight: 800,
+                    lineHeight: 1.5,
+                    marginBottom: 10,
+                  }}
+                >
+                  {`⚠️ 本店（${currentShopName}）的「运营服务费」取「京东钱包支出分类统计」的运营服务费，不取「账单收支计算列表」！`}
                 </div>
-              </li>
-              <li>
-                <strong>二、核对公式</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>
-                    <strong>校验 = 期末余额 −（上月余额 + 本期费用 + 收款 − 提现）</strong>。
+              )}
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                <li>
+                  <strong>
+                    一、明细表怎么取数（看「京东钱包支出分类统计」+「账单收支计算列表」）
+                  </strong>
+                  <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                    <div>
+                      · <strong>收款</strong> = 收款基数 − 扣减项。 收款基数 = 总计行的 代收配送费 +
+                      货款 + 价保扣款 + 平台券价保补贴 + 平台券价保补贴佣金 + 售后卖家赔付费 +
+                      综合违约金； 扣减项 = 钱包支出分类统计里的 直赔代扣 + 违约金 + 价保 + 售后 +
+                      先行赔付 + 挽单补偿险。
+                    </div>
+                    <div>
+                      · <strong>本期费用</strong> = 费用基数 − 京东联盟 − 运营服务费。 费用基数 =
+                      总计行的 代收白条网络推广技术服务费 + 交易服务费 + 随单送的京豆 +
+                      运费保险服务费 + 价保返佣 + 佣金 + 直营服务费 + 商品保险服务费 +
+                      智能礼金新客推广费 + 中转履约服务费；京东联盟、运营服务费取钱包支出分类统计。
+                    </div>
+                    <div>
+                      · <strong>提现</strong> = 「京东钱包支出分类统计」里的「提现」金额。
+                    </div>
+                    <div>
+                      · <strong>本月入账</strong> = 总计行「总计」− 钱包支出的
+                      提现、京东联盟、违约金、其他、价保、直赔代扣、售后、先行赔付、挽单补偿险、逆向价保险、运营服务费；只展示，不参与校验。
+                    </div>
+                    <div>
+                      · 页面上没有出现的列按 0 算；页面金额本身带正负号，直接按上面的加 /
+                      减符号代入，不要取绝对值。
+                    </div>
+                    <div style={{ color: '#cf1322' }}>
+                      注意：下方「费用分类统计」表含「其他」类（货款等），不要整表加总当本期费用。
+                    </div>
                   </div>
-                  <div>
-                    余额缺失时表格显示「-」，校验按 0 代入；|校验| &lt; 0.001 显示绿色 0.00。
+                </li>
+                <li>
+                  <strong>二、核对公式</strong>
+                  <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                    <div>
+                      <strong>校验 = 期末余额 −（上月余额 + 本期费用 + 收款 − 提现）</strong>。
+                    </div>
+                    <div>
+                      余额缺失时表格显示「-」，校验按 0 代入；|校验| &lt; 0.001 显示绿色 0.00。
+                    </div>
+                    <div>总计行已排除本月最后一天（该行灰色）；上月末日结转凭证正常参与合计。</div>
                   </div>
-                  <div>总计行已排除本月最后一天（该行灰色）；上月末日结转凭证正常参与合计。</div>
-                </div>
-              </li>
-              <PromotionFeeLogicNote
-                promotionName="京准通"
-                extra="推广费块单独看，不参与上方余额对账。"
-              />
-              <li>
-                <strong>附：费用分类统计映射（只影响下方明细表展示，不影响校验）</strong>
-                <LogicMappingTable
-                  title="分类 / 管报名称 / 业务描述映射表"
-                  columns={['分类', '管报名称', '业务描述', '数据来源']}
-                  rows={JD1_CATEGORY_MAPPING.map((m) => [
-                    m.major || '（未映射）',
-                    m.category || '（未映射）',
-                    m.desc,
-                    m.source === 'jd2' ? '京东钱包支出分类统计' : '账单收支计算列表总计行',
-                  ])}
+                </li>
+                <PromotionFeeLogicNote
+                  promotionName="京准通"
+                  extra="推广费块单独看，不参与上方余额对账。"
                 />
-              </li>
-            </ul>
+                <li>
+                  <strong>附：费用分类统计映射（只影响下方明细表展示，不影响校验）</strong>
+                  <LogicMappingTable
+                    title="分类 / 管报名称 / 业务描述映射表"
+                    columns={['分类', '管报名称', '业务描述', '数据来源']}
+                    rows={JD1_CATEGORY_MAPPING.map((m) => [
+                      m.major || '（未映射）',
+                      m.category || '（未映射）',
+                      m.desc,
+                      jdCategorySourceOf(m, currentShopId) === 'jd2'
+                        ? '京东钱包支出分类统计'
+                        : '账单收支计算列表总计行',
+                    ])}
+                  />
+                </li>
+              </ul>
+            </>
           }
         >
           {/* 京东余额对账（汇总表，置于最上方，列顺序与样式参考拼多多「费用统计」最上面那张表） */}
@@ -1024,7 +996,13 @@ const JdExtendCostPanel: React.FC = () => {
             费用分类统计
             <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
               （金额 = 京东账单收支计算列表「总计行」各业务列的合计；推广费-京东联盟
-              取自京东钱包支出分类统计）
+              取自京东钱包支出分类统计
+              {isJdOperationFeeFromJd2(currentShopId) && (
+                <strong style={{ color: '#cf1322' }}>
+                  ；本店「运营服务费」也取自京东钱包支出分类统计
+                </strong>
+              )}
+              ）
             </span>
           </div>
           <Table

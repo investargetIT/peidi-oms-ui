@@ -25,13 +25,47 @@ const DY_BIZ_DESC_MAP: Record<string, DyBizDescMeta> = {
   消费者赔付: { category: '平台费用', mgmtName: '赔付' },
   退换货运费险: { category: '平台费用', mgmtName: '运费险' },
   快递拦截费: { category: '平台费用', mgmtName: '快递拦截费' },
+  权益保险: { category: '平台费用', mgmtName: '运费险' },
   评价有礼: { category: '推广费用', mgmtName: '评价有礼' },
   评价有礼活动资金回退: { category: '推广费用', mgmtName: '评价有礼' },
 };
 
+/** 未配置映射时的兜底归类 */
+const DY_BIZ_DESC_FALLBACK: DyBizDescMeta = { category: '其他', mgmtName: '其他' };
+
 /** 取行业维度元信息（未映射兜底 其他/其他） */
 export function dyBizDescOf(name?: string): DyBizDescMeta {
-  return (name && DY_BIZ_DESC_MAP[name]) || { category: '其他', mgmtName: '其他' };
+  return (name && DY_BIZ_DESC_MAP[name]) || DY_BIZ_DESC_FALLBACK;
+}
+
+/** 映射扁平行（计算逻辑说明中的映射表格数据源，与 DY_BIZ_DESC_MAP 同源派生，保证一致） */
+export interface DyBizDescMappingRow {
+  /** 业务描述（分类别） */
+  bizDesc: string;
+  /** 分类 */
+  category: string;
+  /** 管报名称 */
+  mgmtName: string;
+}
+
+export const DY_BIZ_DESC_MAPPING_ROWS: DyBizDescMappingRow[] = Object.entries(DY_BIZ_DESC_MAP).map(
+  ([bizDesc, meta]) => ({
+    bizDesc,
+    category: meta.category,
+    mgmtName: meta.mgmtName,
+  }),
+);
+
+/** 收入金额（入账）口径：动账金额为正的部分 */
+export function dyIncomeOf(value?: number): number {
+  const v = typeof value === 'number' ? value : 0;
+  return v > 0 ? v : 0;
+}
+
+/** 支出金额（出账）口径：动账金额为负的部分（保留负号） */
+export function dyOutgoOf(value?: number): number {
+  const v = typeof value === 'number' ? value : 0;
+  return v < 0 ? v : 0;
 }
 
 /**

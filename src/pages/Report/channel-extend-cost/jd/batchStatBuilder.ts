@@ -3,6 +3,13 @@ import type {
   FinanceJd1CalculateStatVo,
   FinanceJd2ExpenseStatVo,
 } from '@/services/channelExtendCostApi';
+import {
+  JD1_CATEGORY_MAPPING,
+  SORTED_JD1_CATEGORY_MAPPING,
+  MERGED_INTO_COMMISSION_DESCS,
+  FORCED_SHOW_DESCS,
+  jdCategorySourceOf,
+} from './jdCategoryConfig';
 
 /**
  * 京东 - 批量导出 计算工具（与「费用统计」弹窗保持完全一致）
@@ -57,6 +64,8 @@ export interface BuildJdStatArgs {
   billBeginningBalance?: number | null;
   /** 各渠道月账单 - 期末余额；取不到为 null */
   billEndingBalance?: number | null;
+  /** 店铺ID：用于单店口径（如佩蒂京喜店运营服务费取钱包支出分类统计） */
+  shopId?: number | null;
   yearMonth: string;
   shopName: string;
 }
@@ -86,7 +95,14 @@ const COLLECTION_A_CATEGORIES = [
   '售后卖家赔付费',
   '综合违约金',
 ];
-const COLLECTION_DEDUCT_CATEGORIES = ['直赔代扣', '违约金', '价保', '售后', '先行赔付', '挽单补偿险'];
+const COLLECTION_DEDUCT_CATEGORIES = [
+  '直赔代扣',
+  '违约金',
+  '价保',
+  '售后',
+  '先行赔付',
+  '挽单补偿险',
+];
 
 // 本期费用 = jd1 总计列之和 − 钱包支出里的京东联盟、运营服务费
 // 注："中转履约服务费" 由原来的收款加项改为计入本期费用
@@ -103,64 +119,6 @@ const EXPENSE_JD1_CATEGORIES = [
   '中转履约服务费',
 ];
 const EXPENSE_JD2_CATEGORIES = ['京东联盟', '运营服务费'];
-
-// ===== 费用分类统计映射（与 jd/index.tsx 弹窗完全一致） =====
-export interface JdCategoryMapping {
-  major: string;
-  category: string;
-  desc: string;
-  source?: 'jd2';
-  /** 金额 = 账单收支总计行这些业务描述列之和（desc 仅作展示名，如佣金 = 佣金 + 价保返佣） */
-  sumDescs?: string[];
-}
-
-// 费用分类统计：取「京东账单收支计算列表」总计行每列的合计，
-// 按 分类/管报名称/业务描述 归类展示（样式参考拼多多费用统计弹窗）
-// source: 'jd2' 表示该行金额不从账单收支取，改从「京东钱包支出分类统计」对应分类取
-const JD1_CATEGORY_MAPPING: JdCategoryMapping[] = [
-  { major: '推广费', category: '京东联盟', desc: '京东联盟', source: 'jd2' },
-  { major: '平台费用', category: '交易服务费', desc: '交易服务费' },
-  { major: '平台费用', category: '白条', desc: '代收白条网络推广技术服务费' },
-  { major: '平台费用', category: '佣金', desc: '佣金', sumDescs: ['佣金', '价保返佣'] },
-  { major: '平台费用', category: '直营服务费', desc: '直营服务费' },
-  { major: '平台费用', category: '运营服务费', desc: '运营服务费' },
-  { major: '平台费用', category: '中转履约服务费', desc: '中转履约服务费' },
-  { major: '其他', category: '其他', desc: '货款' },
-  { major: '平台费用', category: '运费险', desc: '运费保险服务费' },
-  { major: '平台费用', category: '京豆', desc: '随单送的京豆' },
-  { major: '其他', category: '其他', desc: '平台券价保补贴' },
-  { major: '其他', category: '其他', desc: '平台券价保补贴佣金' },
-  { major: '其他', category: '其他', desc: '代收配送费' },
-  { major: '其他', category: '其他', desc: '综合违约金' },
-];
-
-// 已合并进「佣金」行的业务描述：不单独展示，也不再作为兜底列追加到末尾
-const MERGED_INTO_COMMISSION_DESCS = ['价保返佣'];
-
-// 即使当月无对应业务描述列也必须展示的行（金额显示 '-'）
-const FORCED_SHOW_DESCS = ['交易服务费', '直营服务费', '运营服务费'];
-
-// 按「第一层分类 → 第二层管报名称」排序后的映射（相同层的行排在一起，合并才连续），
-// 组间顺序按清单首次出现先后（稳定排序，组内保持原相对顺序）。
-const SORTED_JD1_CATEGORY_MAPPING = (() => {
-  const majorOrder: Record<string, number> = {};
-  const categoryOrder: Record<string, number> = {};
-  JD1_CATEGORY_MAPPING.forEach((m) => {
-    if (majorOrder[m.major] === undefined) {
-      majorOrder[m.major] = Object.keys(majorOrder).length;
-    }
-    const catKey = `${m.major}-${m.category}`;
-    if (categoryOrder[catKey] === undefined) {
-      categoryOrder[catKey] = Object.keys(categoryOrder).length;
-    }
-  });
-  return JD1_CATEGORY_MAPPING.map((m, originIndex) => ({ ...m, originIndex })).sort(
-    (a, b) =>
-      majorOrder[a.major] - majorOrder[b.major] ||
-      categoryOrder[`${a.major}-${a.category}`] - categoryOrder[`${b.major}-${b.category}`] ||
-      a.originIndex - b.originIndex,
-  );
-})();
 
 /** 费用分类统计 展示行 */
 export interface JdCategoryRow {
@@ -198,13 +156,15 @@ export function buildJdCategoryTable(args: {
   jd1Columns: string[];
   /** 钱包支出分类透视（1 行） */
   pivotedJd2: Record<string, number>[];
+  /** 店铺ID：用于单店口径（如佩蒂京喜店运营服务费取钱包支出分类统计） */
+  shopId?: number | null;
 }): JdCategoryTable {
-  const { jd1SummaryRow, jd1Columns, pivotedJd2 } = args;
+  const { jd1SummaryRow, jd1Columns, pivotedJd2, shopId } = args;
 
   // 1) 先按固定映射拼出所有候选行（含金额）；source/sumDescs 逻辑同弹窗
   const candidateRows: JdCategoryRow[] = SORTED_JD1_CATEGORY_MAPPING.map((m) => {
     let amount: number | undefined;
-    if (m.source === 'jd2') {
+    if (jdCategorySourceOf(m, shopId) === 'jd2') {
       const jd2Row = pivotedJd2[0];
       amount = jd2Row && typeof jd2Row[m.desc] === 'number' ? jd2Row[m.desc] : undefined;
     } else if (m.sumDescs && m.sumDescs.length > 0) {
@@ -353,10 +313,7 @@ export function buildJdStat(args: BuildJdStatArgs): JdBatchStatResult {
     (sum, desc) => sum + num(jd1SummaryRow[desc]),
     0,
   );
-  const expenseJd2Value = EXPENSE_JD2_CATEGORIES.reduce(
-    (sum, cat) => sum + num(jd2Row[cat]),
-    0,
-  );
+  const expenseJd2Value = EXPENSE_JD2_CATEGORIES.reduce((sum, cat) => sum + num(jd2Row[cat]), 0);
   const currentPeriodExpense = expenseJd1Sum - expenseJd2Value;
 
   // 上月余额 / 期末余额：取「各渠道月账单」的期初 / 期末（取不到为 0，Excel 中展示 0.00）
@@ -387,6 +344,7 @@ export function buildJdStat(args: BuildJdStatArgs): JdBatchStatResult {
       jd1SummaryRow,
       jd1Columns: descOrder,
       pivotedJd2: jd2CatOrder.length > 0 ? [jd2Row] : [],
+      shopId: args.shopId,
     }),
   };
 }

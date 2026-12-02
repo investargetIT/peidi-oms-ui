@@ -142,6 +142,7 @@ const BatchExportButton: React.FC<BatchExportButtonProps> = ({ yearMonth }) => {
           lastMonthEndingBalance: data.lastMonthEndingBalance ?? null,
           billBeginningBalance: balances.beginningBalance,
           billEndingBalance: balances.endingBalance,
+          shopId,
           yearMonth,
           shopName,
         });

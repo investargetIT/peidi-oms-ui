@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import { appendPromotionSheet, type PromotionSheetData } from '../common/excelRenderer';
 import type { DyBatchStatResult, DyExpenseRow } from './batchStatBuilder';
 import type { FinanceDyCostStatVo } from '@/services/channelExtendCostApi';
-import { dyBizDescOf, dyColumnMetaOf, sortDyRowsByCategory } from './dyFeeMapping';
+import { dyBizDescOf, dyColumnMetaOf, dyOutgoOf, sortDyRowsByCategory } from './dyFeeMapping';
 
 /**
  * 抖音 - 批量导出 Excel 渲染
@@ -255,7 +255,7 @@ function renderDetailSheet(
     });
     const v = typeof cat.value === 'number' ? cat.value : 0;
     values.push(round2(v > 0 ? v : 0)); // 收入金额（入账）
-    values.push(round2(v < 0 ? v : 0)); // 支出金额（出账）
+    values.push(round2(dyOutgoOf(v))); // 支出金额（出账，取 value 负数部分）
     addedRows.push(ws.addRow(values));
   });
 

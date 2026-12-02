@@ -17,9 +17,17 @@ import {
   ModalTitleWithLogic,
   LogicBreakdown,
   LogicBalanceSource,
+  LogicMappingTable,
 } from '../shared/LogicInfoModal';
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
-import { dyBizDescOf, dyColumnMetaOf, sortDyRowsByCategory } from './dyFeeMapping';
+import {
+  dyBizDescOf,
+  dyColumnMetaOf,
+  sortDyRowsByCategory,
+  dyIncomeOf,
+  dyOutgoOf,
+  DY_BIZ_DESC_MAPPING_ROWS,
+} from './dyFeeMapping';
 
 /**
  * 可省略的业务描述单元格：
@@ -354,10 +362,9 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
         width: 100,
         fixed: 'right' as const,
         align: 'right' as const,
-        render: (_: any, record: FinanceDyCostStatVo) => {
-          const v = typeof record.value === 'number' ? record.value : 0;
-          return <span style={{ fontSize: 12 }}>{v > 0 ? v.toFixed(2) : '0.00'}</span>;
-        },
+        render: (_: any, record: FinanceDyCostStatVo) => (
+          <span style={{ fontSize: 12 }}>{dyIncomeOf(record.value).toFixed(2)}</span>
+        ),
       },
       {
         title: '支出金额（出账）',
@@ -366,10 +373,10 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
         width: 100,
         fixed: 'right' as const,
         align: 'right' as const,
-        render: (_: any, record: FinanceDyCostStatVo) => {
-          const v = typeof record.value === 'number' ? record.value : 0;
-          return <span style={{ fontSize: 12 }}>{v < 0 ? v.toFixed(2) : '0.00'}</span>;
-        },
+        // 支出金额（出账）取动账金额为负的部分（保留负号）
+        render: (_: any, record: FinanceDyCostStatVo) => (
+          <span style={{ fontSize: 12 }}>{dyOutgoOf(record.value).toFixed(2)}</span>
+        ),
       },
     );
     return cols;
@@ -455,8 +462,9 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
         }
       });
       const v = typeof cat.value === 'number' ? cat.value : 0;
-      if (v > 0) incomeSum += v;
-      if (v < 0) expenseSum += v;
+      incomeSum += dyIncomeOf(v);
+      // 支出金额（出账）：取动账金额为负的部分
+      expenseSum += dyOutgoOf(v);
     });
     // 右端两列合计
     acc['收入金额'] = incomeSum;
@@ -479,7 +487,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
       desc: string;
       amount: number;
     }[] = [];
-    // 1) 首层分类行：行的数据取首层 value 净额（支出为负 + 收入为正，即含「收入金额（入账）」）
+    // 1) 首层分类行：金额 = 该分类首层 value（净额）＝ 支出金额（出账，为负）＋ 收入金额（入账，为正）
     dyStatData.forEach((cat) => {
       const name = cat.name || '';
       if (!name) return;
@@ -592,8 +600,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
       if (v !== 0) feeItems.push({ label: key, value: v });
     });
     expenseTotal += feeColumnTotal;
-    const outgoOf = (cat: FinanceDyCostStatVo | undefined) =>
-      cat && typeof cat.value === 'number' && cat.value < 0 ? cat.value : 0;
+    const outgoOf = (cat: FinanceDyCostStatVo | undefined) => (cat ? dyOutgoOf(cat.value) : 0);
     let pureExpenseTotal = 0; // 纯收支行「支出金额（出账）」合计（说明面板展示用）
     const pureItems: { label: string; value: number }[] = [];
     dyStatData.forEach((cat) => {
@@ -618,14 +625,19 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     );
     //   4) 分类为 平台费用 / 推广费用 的各行：其收入金额（入账，首层 value 为正的部分）计入本期费用（冲减）
     const offsetItems: { label: string; value: number }[] = [];
+    let offsetTotal = 0;
     dyStatData.forEach((cat) => {
       const name = cat.name || '';
       if (!name) return;
       const category = dyBizDescOf(name).category;
       if (category !== '平台费用' && category !== '推广费用') return;
+      // 纯收支行（如权益保险）的收入已按首层 value 计入「本期收款」（订单净收入列回填），
+      // 这里跳过，避免同一笔收入既进收款又冲减费用造成重复计算。
+      if (dyCategoryMeta.get(name)?.pure) return;
       const v = typeof cat.value === 'number' ? cat.value : 0;
       if (v > 0) {
         expenseTotal += v;
+        offsetTotal += v;
         offsetItems.push({ label: `${name}（平台/推广费用转正冲减）`, value: v });
       }
     });
@@ -659,6 +671,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
       checkDiff,
       feeColumnTotal,
       pureExpenseTotal,
+      offsetTotal,
       incomeItems,
       feeItems,
       pureItems,
@@ -1081,7 +1094,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
               loading={promotionLoading}
             />
 
-            {/* 汇总费用：只取 平台费用 / 推广费用；行取金额（首层分类行含收入金额）/ 费用列当列总计，合计 = 本表各行金额之和 */}
+            {/* 汇总费用：只取 平台费用 / 推广费用；首层分类行取首层 value 净额（含收入金额）；费用列行取当列总计 */}
             <div className="stat-section-title">
               汇总费用
               <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
@@ -1341,7 +1354,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                 ]}
                 detail={
                   <LogicBreakdown
-                    title="本期费用拆解（余额对账的「本期费用」由这两块相加）"
+                    title="本期费用拆解（余额对账的「本期费用」由这三块相加）"
                     groups={[
                       {
                         title: '一、明细表【合计】行的五个费用列',
@@ -1362,10 +1375,20 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                         subtotalLabel: '纯收支行合计（带负号直接相加）',
                       },
                       {
-                        title: '三、合计',
+                        title: '三、平台 / 推广费用行的「收入金额（入账）」冲减',
+                        items: dySummary.offsetItems.map((it) => ({
+                          label: it.label,
+                          value: it.value,
+                        })),
+                        subtotal: dySummary.offsetTotal,
+                        subtotalLabel: '收入冲减合计（正数，冲减费用）',
+                      },
+                      {
+                        title: '四、合计',
                         items: [
                           { label: '① 五费用列合计', value: dySummary.feeColumnTotal },
                           { label: '② 纯收支行合计', value: dySummary.pureExpenseTotal },
+                          { label: '③ 收入冲减合计', value: dySummary.offsetTotal },
                         ],
                         subtotal: dySummary.currentExpense,
                         subtotalLabel: '= 余额对账的「本期费用」',
@@ -1382,21 +1405,27 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                 <strong>一、明细表怎么取数（看【合计】行 + 纯收支行）</strong>
                 <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
                   <div>
-                    · <strong>本期收款</strong> = 明细表最下面【合计】行的「订单净收入」列。
+                    · <strong>本期收款</strong> = 明细表最下面【合计】行的「订单净收入」列
+                    （纯收支行的收入金额已回填到该列，如「权益保险」）。
                   </div>
                   <div>
                     · <strong>本期费用</strong> = 【合计】行的 平台服务费 + 佣金 + 服务商佣金 +
-                    招商服务费 + 站外推广费（都保留负号），再加所有纯收支行的「支出金额（出账）」。
+                    招商服务费 + 站外推广费（都保留负号），再加所有纯收支行的「支出金额（出账）」，
+                    再加分类为 平台费用 / 推广费用
+                    且不是纯收支行的「收入金额（入账）」（正数，冲减费用；
+                    纯收支行已计入本期收款，不再冲减）。
                   </div>
                   <div>
                     · 纯收支行 = 除 小额打款 / 提现 / 评价有礼活动资金回退
-                    外，订单净收入以及页面上其余所有费用列全是 0.00 的行。
+                    外，接口明细里的订单净收入 和各费用项原始值全为 0
+                    的行；页面上这类行的「订单净收入」列会用收入金额（入账）回填，
+                    所以看起来不一定为 0.00（如「权益保险」）。
                   </div>
                   <div>
                     · 只加「支出金额（出账）」列，
-                    <strong>本身是负数，直接带着负号相加，不要取绝对值</strong>； 收入类纯收支行（如
-                    权益保险）这一列是 0.00，不加。 例：消费者赔付「支出金额（出账）」是
-                    -24.80，就按 -24.80 加。
+                    <strong>本身是负数，直接带着负号相加，不要取绝对值</strong>；
+                    例：消费者赔付「支出金额（出账）」是 -24.80，就按 -24.80 加。
+                    收入类纯收支行（如「权益保险」）这一列是 0.00，不加。
                   </div>
                   <div>
                     · <strong>提现</strong> = 明细表「提现」行的「支出金额（出账）」（负数）；
@@ -1416,6 +1445,37 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                     【合计】行找到同一个数，逐项加完即复现。
                   </div>
                 </div>
+              </li>
+              <li>
+                <strong>
+                  附：业务描述 → 分类 / 管报名称映射（影响明细表分组、「汇总费用」/
+                  导出，以及本期费用的收入冲减）
+                </strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  <div>· 分类、管报名称由前端 dyFeeMapping 硬编码映射，不取接口返回字段。</div>
+                  <div>
+                    · 未配置映射的业务描述统一兜底为 <strong>其他 / 其他</strong>
+                    （如「小额打款」「提现」）。
+                  </div>
+                  <div>
+                    · 「汇总费用」表与批量导出汇总只包含 <strong>平台费用 / 推广费用</strong>{' '}
+                    两类，归入「其他」的行不会出现在这两处（明细表中仍会展示）。
+                  </div>
+                  <div>
+                    · 分类还会影响本期费用：平台费用 / 推广费用
+                    行的收入金额（入账）会以正数冲减费用；
+                    纯收支行（如「权益保险」）的收入已计入本期收款，不再冲减，避免重复计算。
+                  </div>
+                </div>
+                <LogicMappingTable
+                  title="业务描述映射表"
+                  columns={['分类', '管报名称', '业务描述（分类别）']}
+                  rows={DY_BIZ_DESC_MAPPING_ROWS.map((it) => [
+                    it.category,
+                    it.mgmtName,
+                    it.bizDesc,
+                  ])}
+                />
               </li>
               <PromotionFeeLogicNote promotionName="巨量千川服务费" />
             </ul>
