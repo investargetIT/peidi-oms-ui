@@ -43,7 +43,15 @@ export interface WmBalanceSummary {
 
 export interface WmBatchStatResult {
   /** 微信余额对账（顶部汇总表），income/expense/total 供合计行使用 */
-  summary: WmBalanceSummary & { income: number; expense: number; total: number };
+  summary: WmBalanceSummary & {
+    income: number;
+    expense: number;
+    total: number;
+    /** 逐项拆解（说明面板展示用） */
+    collectionItems: { label: string; value: number }[];
+    expenseItems: { label: string; value: number }[];
+    withdrawItems: { label: string; value: number }[];
+  };
   /** 明细表行（按接口返回顺序平铺展示，不含总计行；分级字段由后端自带） */
   rows: WmDetailRow[];
   /** 总计行（businessType=总计） */
@@ -84,6 +92,10 @@ export function buildWmStat(args: {
   let feeExpenseSum = 0; // 本期费用：分类≠收款 且 分类≠提现 的收入(+)/支出(-)之和
   let withdrawSum = 0; // 提现：分类=提现 的收入(+)/支出(-)之和
   let totalAmount = 0; // 总计兜底 = Σ|amount|
+  // 逐项拆解（说明面板展示用，不影响计算）
+  const collectionItems: { label: string; value: number }[] = [];
+  const expenseItems: { label: string; value: number }[] = [];
+  const withdrawItems: { label: string; value: number }[] = [];
 
   (wmStatData || []).forEach((it) => {
     const rawAmount = typeof it.amount === 'number' ? it.amount : 0;
@@ -107,9 +119,17 @@ export function buildWmStat(args: {
     flat.push(row);
     totalAmount += Math.abs(amount);
     // 本期收款 = 分类=收款 的收入+支出；提现 = 分类=提现 的收入+支出；本期费用 = 分类≠收款且≠提现 的收入+支出（金额均已带符号）
-    if (category === '收款') collectionSum += amount;
-    else if (category === '提现') withdrawSum += amount;
-    else feeExpenseSum += amount;
+    const itemLabel = `${it.businessType || '-'}（${it.accountType || '-'}）`;
+    if (category === '收款') {
+      collectionSum += amount;
+      if (amount !== 0) collectionItems.push({ label: itemLabel, value: amount });
+    } else if (category === '提现') {
+      withdrawSum += amount;
+      if (amount !== 0) withdrawItems.push({ label: itemLabel, value: amount });
+    } else {
+      feeExpenseSum += amount;
+      if (amount !== 0) expenseItems.push({ label: itemLabel, value: amount });
+    }
     if (it.accountType === '收入') income += rawAmount;
     else if (it.accountType === '支出') expense += amount; // amount 已为负
   });
@@ -117,7 +137,13 @@ export function buildWmStat(args: {
   const rows = flat;
   // 总计行缺省时兜底
   if (!totalRow) {
-    totalRow = { expenseCategory: '', category: '', businessType: '总计', accountType: '', amount: totalAmount };
+    totalRow = {
+      expenseCategory: '',
+      category: '',
+      businessType: '总计',
+      accountType: '',
+      amount: totalAmount,
+    };
   }
 
   // 按 费用分类 排序（稳定排序，同费用分类内保持接口返回顺序），使相同费用分类相邻后合并成一个大单元格
@@ -179,6 +205,9 @@ export function buildWmStat(args: {
     income,
     expense,
     total: income + expense,
+    collectionItems,
+    expenseItems,
+    withdrawItems,
   };
 
   return { summary, rows, totalRow, expCatSpan, catSpan };

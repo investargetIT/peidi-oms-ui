@@ -10,7 +10,12 @@ import ChannelExtendCostApi, {
 } from '@/services/channelExtendCostApi';
 import { displayShopName } from '../common/shopNameMap';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
-import { LogicInfoModal, ModalTitleWithLogic } from '../shared/LogicInfoModal';
+import {
+  LogicInfoSplitLayout,
+  ModalTitleWithLogic,
+  LogicBreakdown,
+  formatSignedValue,
+} from '../shared/LogicInfoModal';
 
 export interface XhsExtendCostBaseProps {
   channel: string;
@@ -55,7 +60,7 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
   const [currentYearMonth, setCurrentYearMonth] = useState<string>('');
   // 余额对账（与抖音 / 共享 Base 一致）：
   //   endingBalance = 本月期末余额；beginningBalance = 上月余额（本月期初）
-  // 来自老接口 /cost-category-stat 内联余额项
+  // 余额：取各渠道月账单的 beginningBalance / endingBalance
   const [beginningBalance, setBeginningBalance] = useState<number | null>(null);
   const [endingBalance, setEndingBalance] = useState<number | null>(null);
 
@@ -185,6 +190,9 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
     let incomeAll = 0; // 明细表收入列之和（含提现，供合计行使用）
     let expenseAll = 0; // 明细表支出列之和（含提现，保留负号）
     let withdraw = 0; // 提现：取「提现」项原值（保留正负号）
+    // 逐项拆解（说明面板展示用，不影响计算）
+    const incomeItems: { label: string; value: number }[] = [];
+    const expenseItems: { label: string; value: number }[] = [];
     xhsStatData.forEach((it) => {
       const v = typeof it.value === 'number' ? it.value : 0;
       if (it.name === '提现') {
@@ -192,8 +200,14 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
       }
       if (it.type === '收入') {
         incomeAll += v;
+        if (it.name !== '提现' && v !== 0) {
+          incomeItems.push({ label: `${it.name || '-'}（收入列）`, value: v });
+        }
       } else {
         expenseAll += v;
+        if (it.name !== '提现' && v !== 0) {
+          expenseItems.push({ label: `${it.name || '-'}（支出列）`, value: v });
+        }
       }
     });
     // 余额对账的本期收款 / 本期费用不含提现（提现单独一列），避免重复计算
@@ -225,6 +239,8 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
       income: incomeAll,
       expense: expenseAll,
       total: incomeAll + expenseAll,
+      incomeItems,
+      expenseItems,
     };
   }, [xhsStatData, beginningBalance, endingBalance, currentYearMonth, currentShopName]);
 
@@ -425,7 +441,11 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
       <Modal
         rootClassName="stat-stat-modal"
         title={
-          <ModalTitleWithLogic title={statModalTitle} onOpenLogic={() => setLogicVisible(true)} />
+          <ModalTitleWithLogic
+            title={statModalTitle}
+            logicOpen={logicVisible}
+            onOpenLogic={() => setLogicVisible((prev) => !prev)}
+          />
         }
         open={statModalVisible}
         onCancel={() => {
@@ -433,7 +453,7 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
           setLogicVisible(false);
         }}
         footer={null}
-        width={1200}
+        width={logicVisible ? 1720 : 1200}
         destroyOnClose
         maskClosable={false}
         styles={{ body: { padding: '12px 16px' } }}
@@ -457,397 +477,361 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
           }
         `}</style>
 
-        {/* 小红书余额对账（与抖音 / 共享 Base 的站内外推广费统计列一致） */}
-        <div className="stat-section-title">小红书余额对账</div>
-        <Table
-          columns={[
-            {
-              title: '账单月份',
-              dataIndex: 'billMonth',
-              key: 'billMonth',
-              width: 80,
-              render: (text: string) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{text}</span>
-              ),
-            },
-            {
-              title: '平台',
-              dataIndex: 'platform',
-              key: 'platform',
-              width: 60,
-              render: (text: string) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{text}</span>
-              ),
-            },
-            {
-              title: '账户名称',
-              dataIndex: 'accountName',
-              key: 'accountName',
-              width: 200,
-              render: (text: string) => (
-                <Tooltip title={text}>
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      maxWidth: 184,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      verticalAlign: 'bottom',
-                      fontSize: 12,
-                      fontWeight: 'bold',
-                    }}
-                  >
-                    {text}
-                  </span>
-                </Tooltip>
-              ),
-            },
-            {
-              title: '期末余额（元）',
-              dataIndex: 'endBalance',
-              key: 'endBalance',
-              width: 100,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '上月余额',
-              dataIndex: 'lastMonthBalance',
-              key: 'lastMonthBalance',
-              width: 80,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '本期收款',
-              dataIndex: 'currentCollection',
-              key: 'currentCollection',
-              width: 80,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '本期费用',
-              dataIndex: 'currentExpense',
-              key: 'currentExpense',
-              width: 80,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '提现',
-              dataIndex: 'withdraw',
-              key: 'withdraw',
-              width: 60,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '结息',
-              dataIndex: 'interest',
-              key: 'interest',
-              width: 60,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '计算余额',
-              dataIndex: 'calculatedBalance',
-              key: 'calculatedBalance',
-              width: 100,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '校验',
-              dataIndex: 'checkDiff',
-              key: 'checkDiff',
-              width: 80,
-              fixed: 'right' as const,
-              align: 'left' as const,
-              render: (value: number) => {
-                const num = value || 0;
-                const isBalanced = Math.abs(num) < 0.001;
-                const display = isBalanced ? '0.00' : num.toFixed(2);
-                return (
-                  <span
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 'bold',
-                      color: isBalanced ? 'green' : 'red',
-                    }}
-                  >
-                    {display}
-                  </span>
-                );
-              },
-            },
-          ]}
-          dataSource={statModalVisible ? [xhsSummary] : []}
-          rowKey="billMonth"
-          size="small"
-          className="stat-table-small"
-          style={{ fontSize: 12, marginBottom: 16 }}
-          pagination={false}
-          scroll={{ x: 950 }}
-        />
-
-        {/* 计算逻辑说明 */}
-        <LogicInfoModal open={logicVisible} onClose={() => setLogicVisible(false)}>
-          <div
-            style={{
-              background: '#f5f5f5',
-              padding: '8px 12px',
-              borderRadius: '4px',
-              fontSize: 12,
-              lineHeight: 1.8,
-            }}
-          >
+        <LogicInfoSplitLayout
+          logicOpen={logicVisible}
+          onClose={() => setLogicVisible(false)}
+          summary={
+            <LogicBreakdown
+              title="本店本月逐项拆解（每项 = 明细表该行金额）"
+              groups={[
+                {
+                  title: '一、本期收款：明细表收入列各行（已剔除提现）',
+                  items: xhsSummary.incomeItems,
+                  subtotal: xhsSummary.currentCollection,
+                  subtotalLabel: '本期收款',
+                },
+                {
+                  title: '二、本期费用：明细表支出列各行（已剔除提现）',
+                  items: xhsSummary.expenseItems,
+                  subtotal: xhsSummary.currentExpense,
+                  subtotalLabel: '本期费用',
+                },
+                {
+                  title: '三、提现',
+                  items: [
+                    {
+                      label: '提现（明细表「提现」行）',
+                      value: xhsSummary.withdraw,
+                      hint: '该行金额；不重复计入上面的收款 / 费用',
+                    },
+                  ],
+                },
+              ]}
+              result={[
+                { label: '上月余额', value: xhsSummary.lastMonthBalance },
+                { label: '本期收款', value: xhsSummary.currentCollection },
+                { label: '本期费用', value: xhsSummary.currentExpense },
+                { label: '提现', value: xhsSummary.withdraw },
+                { label: '结息', value: xhsSummary.interest },
+                { label: '计算余额', value: xhsSummary.calculatedBalance, bold: true },
+                { label: '期末余额', value: xhsSummary.endBalance },
+                { label: '校验', value: xhsSummary.checkDiff, check: true },
+              ]}
+              totalFormula={
+                <>
+                  {formatSignedValue(xhsSummary.lastMonthBalance)}（上月） +{' '}
+                  {formatSignedValue(xhsSummary.currentCollection)}（收款） +{' '}
+                  {formatSignedValue(xhsSummary.currentExpense)}（费用） +{' '}
+                  {formatSignedValue(xhsSummary.withdraw)}（提现） +{' '}
+                  {formatSignedValue(xhsSummary.interest)}（结息） ={' '}
+                  {formatSignedValue(xhsSummary.calculatedBalance)}（计算余额）
+                </>
+              }
+            />
+          }
+          note={
             <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {/* 一、数据来源 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>一、数据来源（两个接口）</strong>
-                <div style={{ marginLeft: 16 }}>
+              <li>
+                <strong>页面核对顺序</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  <div>① 顶部「小红书余额对账」：记下 上月余额、期末余额。</div>
+                  <div>② 下方「小红书费用统计」：按第 1 点算 收款 / 费用 / 提现。</div>
                   <div>
-                    ① 费用明细 = 新接口 <code>GET /xhs-cost-stat</code>（按 business_desc 分类，
-                    返回 <code>name / type / value</code>，金额含正负号）；
+                    ③ 计算余额 = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息（结息固定 0）。
                   </div>
-                  <div>
-                    ② 余额（上月余额 / 期末余额）= 老接口 <code>GET /cost-category-stat</code>，取
-                    <code>PDD_LAST_BALANCE</code>（上月/期初）和 <code>PDD_BALANCE</code>
-                    （本月期末）两条的
-                    <code>totalIncome</code>；接口未返回时回退 <code>queryEndingBalance</code>。
-                  </div>
+                  <div>④ 校验 = 计算余额 − 期末余额；顶部「校验」列 0.00（绿色）即平。</div>
                 </div>
               </li>
-
-              {/* 二、明细表列结构 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>二、费用统计表列结构</strong>
-                <div style={{ marginLeft: 16 }}>
+              <li>
+                <strong>一、明细表怎么取数（看底部合计行）</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
                   <div>
-                    固定 4 列：<strong>分类</strong> / <strong>管报名称</strong> /{' '}
-                    <strong>收入</strong> / <strong>支出</strong>。
+                    · 没有「提现」行时：本期收款 = 底部「合计」行的收入列；本期费用 =
+                    支出列（保留负号，不要取绝对值）。
                   </div>
                   <div>
-                    分类固定两种：<strong>平台费用</strong> / <strong>其他</strong>； 接口返回的{' '}
-                    <code>name</code> 即「管报名称」。
+                    · 有「提现」行时：提现 =
+                    该行金额（在收入列就加收入列，在支出列就加支出列）；再把它从收入列 /
+                    支出列里扣掉，避免重复。
                   </div>
+                  <div>· 结息固定 0。</div>
                 </div>
               </li>
-
-              {/* 三、分类归属 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>三、分类归属规则</strong>
-                <div style={{ marginLeft: 16 }}>
+              <li>
+                <strong>二、核对公式</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  <div>收款 + 费用 + 提现 = 底部「合计」行的收入列 + 支出列。</div>
+                  <div>计算余额 = 上月余额 + 收款 + 费用 + 提现；校验 = 计算余额 − 期末余额。</div>
                   <div>
-                    · 名称为 <strong>计佣基数</strong> / <strong>提现</strong> → 归入{' '}
-                    <strong>其他</strong>；
-                  </div>
-                  <div>
-                    · 其余名称（赔付薯券 / 买手佣金 / 运费宝 / 平台佣金 等）→ 归入{' '}
-                    <strong>平台费用</strong>。
-                  </div>
-                </div>
-              </li>
-
-              {/* 四、收入 / 支出列取值 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>四、收入 / 支出列取值</strong>
-                <div style={{ marginLeft: 16 }}>
-                  <div>
-                    <strong>收入列</strong> = <code>type</code> 为「收入」的那一条{' '}
-                    <code>value</code>（正数）；
-                  </div>
-                  <div>
-                    <strong>支出列</strong> = <code>type</code> 为「支出」的那一条{' '}
-                    <code>value</code>（负数，保留负号）；
-                  </div>
-                  <div>不是对应的类型则填 0.00。</div>
-                </div>
-              </li>
-
-              {/* 五、合计行 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>五、合计行</strong>
-                <div style={{ marginLeft: 16 }}>
-                  <div>
-                    · <strong>收入合计</strong> = 收入列所有值之和；
-                  </div>
-                  <div>
-                    · <strong>支出合计</strong> = 支出列所有值之和（保留负号）。
-                  </div>
-                </div>
-              </li>
-
-              {/* 六、余额对账 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>六、余额对账表字段</strong>
-                <div style={{ marginLeft: 16 }}>
-                  <div>
-                    <strong>期末余额 / 上月余额</strong> = 各渠道月账单（
-                    <code>/finance/zfb-bill/page</code>）的
-                    <code>endingBalance</code> / <code>beginningBalance</code>；
-                  </div>
-                  <div>
-                    <strong>本期收款</strong> = 收入列之和；
-                  </div>
-                  <div>
-                    <strong>本期费用</strong> = 支出列之和（保留负号）；
-                  </div>
-                  <div>
-                    <strong>提现</strong> = 接口返回的「提现」项原值（保留正负号），不并入本期收款 /
-                    本期费用；
-                  </div>
-                  <div>
-                    <strong>结息</strong>：当前默认 0。
-                  </div>
-                </div>
-              </li>
-
-              {/* 七、计算余额 / 校验 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>七、计算余额与校验</strong>
-                <div style={{ marginLeft: 16 }}>
-                  <div>
-                    <strong>计算余额</strong> = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息
-                  </div>
-                  <div>
-                    <strong>校验</strong> = 计算余额 - 期末余额；|值| &lt; 0.001 显示绿色
-                    0.00，否则红色实际差异。
+                    余额缺失按 0 参与计算（页面显示 0.00）；|校验| &lt; 0.001 显示绿色 0.00。
                   </div>
                 </div>
               </li>
             </ul>
-          </div>
-        </LogicInfoModal>
-
-        <div className="stat-section-title">
-          小红书费用统计
-          {xhsStatData.length > 0 && (
-            <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
-              （共 {xhsStatData.length} 项，最下面一行【合计】为收入 / 支出总和）
-            </span>
-          )}
-        </div>
-        <Table
-          columns={[
-            // 分类：合并单元格（平台费用 / 其他）
-            {
-              title: '分类',
-              dataIndex: 'category',
-              key: 'category',
-              width: 110,
-              fixed: 'left' as const,
-              render: (_: any, record: any, index: number) => {
-                const isFirst = xhsStatRows.catFirstIndex[record.category] === index;
-                return {
-                  children: (
-                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{record.category}</span>
-                  ),
-                  props: {
-                    rowSpan: isFirst ? xhsStatRows.catCount[record.category] : 0,
-                  },
-                };
-              },
-            },
-            {
-              title: '管报名称',
-              dataIndex: 'name',
-              key: 'name',
-              fixed: 'left' as const,
-              width: 160,
-              render: (text: string) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{text}</span>
-              ),
-            },
-            {
-              title: '收入',
-              dataIndex: 'income',
-              key: 'income',
-              width: 120,
-              align: 'right' as const,
-              render: (value: number) => {
-                const v = typeof value === 'number' ? value : 0;
-                return (
-                  <span
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 'bold',
-                      color: v > 0 ? '#389e0d' : 'inherit',
-                    }}
-                  >
-                    {v === 0 ? '0.00' : v.toFixed(2)}
-                  </span>
-                );
-              },
-            },
-            {
-              title: '支出',
-              dataIndex: 'expense',
-              key: 'expense',
-              width: 120,
-              align: 'right' as const,
-              render: (value: number) => {
-                const v = typeof value === 'number' ? value : 0;
-                return (
-                  <span
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 'bold',
-                      color: v < 0 ? '#cf1322' : 'inherit',
-                    }}
-                  >
-                    {v === 0 ? '0.00' : v.toFixed(2)}
-                  </span>
-                );
-              },
-            },
-          ]}
-          dataSource={statModalVisible ? xhsStatRows.rows : []}
-          rowKey={(record, index) => `${record.name}-${index}`}
-          loading={statLoading}
-          size="small"
-          className="stat-table-small"
-          pagination={false}
-          scroll={{ x: 510 }}
-          summary={
-            xhsStatRows.rows.length > 0
-              ? () => (
-                  <Table.Summary.Row className="xhs-stat-summary-row">
-                    <Table.Summary.Cell index={0} colSpan={2}>
-                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>合计</span>
-                    </Table.Summary.Cell>
-                    <Table.Summary.Cell index={2} align="right">
-                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                        {xhsSummary.income.toFixed(2)}
-                      </span>
-                    </Table.Summary.Cell>
-                    <Table.Summary.Cell index={3} align="right">
-                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                        {xhsSummary.expense.toFixed(2)}
-                      </span>
-                    </Table.Summary.Cell>
-                  </Table.Summary.Row>
-                )
-              : undefined
           }
-        />
+        >
+          {/* 小红书余额对账（与抖音 / 共享 Base 的站内外推广费统计列一致） */}
+          <div className="stat-section-title">小红书余额对账</div>
+          <Table
+            columns={[
+              {
+                title: '账单月份',
+                dataIndex: 'billMonth',
+                key: 'billMonth',
+                width: 80,
+                render: (text: string) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{text}</span>
+                ),
+              },
+              {
+                title: '平台',
+                dataIndex: 'platform',
+                key: 'platform',
+                width: 60,
+                render: (text: string) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{text}</span>
+                ),
+              },
+              {
+                title: '账户名称',
+                dataIndex: 'accountName',
+                key: 'accountName',
+                width: 200,
+                render: (text: string) => (
+                  <Tooltip title={text}>
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        maxWidth: 184,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        verticalAlign: 'bottom',
+                        fontSize: 12,
+                        fontWeight: 'bold',
+                      }}
+                    >
+                      {text}
+                    </span>
+                  </Tooltip>
+                ),
+              },
+              {
+                title: '期末余额（元）',
+                dataIndex: 'endBalance',
+                key: 'endBalance',
+                width: 100,
+                align: 'right' as const,
+                render: (value: number) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                ),
+              },
+              {
+                title: '上月余额',
+                dataIndex: 'lastMonthBalance',
+                key: 'lastMonthBalance',
+                width: 80,
+                align: 'right' as const,
+                render: (value: number) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                ),
+              },
+              {
+                title: '本期收款',
+                dataIndex: 'currentCollection',
+                key: 'currentCollection',
+                width: 80,
+                align: 'right' as const,
+                render: (value: number) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                ),
+              },
+              {
+                title: '本期费用',
+                dataIndex: 'currentExpense',
+                key: 'currentExpense',
+                width: 80,
+                align: 'right' as const,
+                render: (value: number) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                ),
+              },
+              {
+                title: '提现',
+                dataIndex: 'withdraw',
+                key: 'withdraw',
+                width: 60,
+                align: 'right' as const,
+                render: (value: number) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                ),
+              },
+              {
+                title: '结息',
+                dataIndex: 'interest',
+                key: 'interest',
+                width: 60,
+                align: 'right' as const,
+                render: (value: number) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                ),
+              },
+              {
+                title: '计算余额',
+                dataIndex: 'calculatedBalance',
+                key: 'calculatedBalance',
+                width: 100,
+                align: 'right' as const,
+                render: (value: number) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                ),
+              },
+              {
+                title: '校验',
+                dataIndex: 'checkDiff',
+                key: 'checkDiff',
+                width: 80,
+                fixed: 'right' as const,
+                align: 'left' as const,
+                render: (value: number) => {
+                  const num = value || 0;
+                  const isBalanced = Math.abs(num) < 0.001;
+                  const display = isBalanced ? '0.00' : num.toFixed(2);
+                  return (
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 'bold',
+                        color: isBalanced ? 'green' : 'red',
+                      }}
+                    >
+                      {display}
+                    </span>
+                  );
+                },
+              },
+            ]}
+            dataSource={statModalVisible ? [xhsSummary] : []}
+            rowKey="billMonth"
+            size="small"
+            className="stat-table-small"
+            style={{ fontSize: 12, marginBottom: 16 }}
+            pagination={false}
+            scroll={{ x: 950 }}
+          />
+
+          <div className="stat-section-title">
+            小红书费用统计
+            {xhsStatData.length > 0 && (
+              <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
+                （共 {xhsStatData.length} 项，最下面一行【合计】为收入 / 支出总和）
+              </span>
+            )}
+          </div>
+          <Table
+            columns={[
+              // 分类：合并单元格（平台费用 / 其他）
+              {
+                title: '分类',
+                dataIndex: 'category',
+                key: 'category',
+                width: 110,
+                fixed: 'left' as const,
+                render: (_: any, record: any, index: number) => {
+                  const isFirst = xhsStatRows.catFirstIndex[record.category] === index;
+                  return {
+                    children: (
+                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>{record.category}</span>
+                    ),
+                    props: {
+                      rowSpan: isFirst ? xhsStatRows.catCount[record.category] : 0,
+                    },
+                  };
+                },
+              },
+              {
+                title: '管报名称',
+                dataIndex: 'name',
+                key: 'name',
+                fixed: 'left' as const,
+                width: 160,
+                render: (text: string) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{text}</span>
+                ),
+              },
+              {
+                title: '收入',
+                dataIndex: 'income',
+                key: 'income',
+                width: 120,
+                align: 'right' as const,
+                render: (value: number) => {
+                  const v = typeof value === 'number' ? value : 0;
+                  return (
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 'bold',
+                        color: v > 0 ? '#389e0d' : 'inherit',
+                      }}
+                    >
+                      {v === 0 ? '0.00' : v.toFixed(2)}
+                    </span>
+                  );
+                },
+              },
+              {
+                title: '支出',
+                dataIndex: 'expense',
+                key: 'expense',
+                width: 120,
+                align: 'right' as const,
+                render: (value: number) => {
+                  const v = typeof value === 'number' ? value : 0;
+                  return (
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 'bold',
+                        color: v < 0 ? '#cf1322' : 'inherit',
+                      }}
+                    >
+                      {v === 0 ? '0.00' : v.toFixed(2)}
+                    </span>
+                  );
+                },
+              },
+            ]}
+            dataSource={statModalVisible ? xhsStatRows.rows : []}
+            rowKey={(record, index) => `${record.name}-${index}`}
+            loading={statLoading}
+            size="small"
+            className="stat-table-small"
+            pagination={false}
+            scroll={{ x: 510 }}
+            summary={
+              xhsStatRows.rows.length > 0
+                ? () => (
+                    <Table.Summary.Row className="xhs-stat-summary-row">
+                      <Table.Summary.Cell index={0} colSpan={2}>
+                        <span style={{ fontSize: 12, fontWeight: 'bold' }}>合计</span>
+                      </Table.Summary.Cell>
+                      <Table.Summary.Cell index={2} align="right">
+                        <span style={{ fontSize: 12, fontWeight: 'bold' }}>
+                          {xhsSummary.income.toFixed(2)}
+                        </span>
+                      </Table.Summary.Cell>
+                      <Table.Summary.Cell index={3} align="right">
+                        <span style={{ fontSize: 12, fontWeight: 'bold' }}>
+                          {xhsSummary.expense.toFixed(2)}
+                        </span>
+                      </Table.Summary.Cell>
+                    </Table.Summary.Row>
+                  )
+                : undefined
+            }
+          />
+        </LogicInfoSplitLayout>
       </Modal>
     </>
   );

@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Tooltip, Collapse, Input, Modal, Table, message } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Tooltip, Collapse, Modal, Table, message } from 'antd';
 import dayjs from 'dayjs';
 import ChannelExtendCostApi, {
   type FinanceJdCostStatVo,
@@ -12,7 +11,13 @@ import ChannelExtendCostBase from '../shared/ChannelExtendCostBase';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import PromotionFeeBlock from '../shared/PromotionFeeBlock';
 import { usePromotionFee } from '../shared/usePromotionFee';
-import { LogicInfoModal, ModalTitleWithLogic } from '../shared/LogicInfoModal';
+import {
+  LogicInfoSplitLayout,
+  ModalTitleWithLogic,
+  LogicBreakdown,
+  formatSignedValue,
+  LogicMappingTable,
+} from '../shared/LogicInfoModal';
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
 import JdBatchExportButton from './BatchExportButton';
 
@@ -82,14 +87,6 @@ const SORTED_JD1_CATEGORY_MAPPING = (() => {
   );
 })();
 
-// 映射清单的扁平行（计算逻辑说明中映射表格的数据源，与 SORTED_JD1_CATEGORY_MAPPING 同源）
-const JD1_CATEGORY_MAPPING_ROWS = SORTED_JD1_CATEGORY_MAPPING.map((m) => ({
-  key: `${m.major}-${m.category}-${m.desc}`,
-  major: m.major,
-  category: m.category,
-  desc: m.desc,
-}));
-
 const JdExtendCostPanel: React.FC = () => {
   // 跟踪 Base 搜索栏当前选中的年月，供「批量导出」按钮展示当前月份
   const [exportYearMonth, setExportYearMonth] = useState<string>(
@@ -110,8 +107,6 @@ const JdExtendCostPanel: React.FC = () => {
   // 各渠道月账单余额：上月余额 = 期初（beginningBalance），期末余额 = endingBalance
   const [billBeginningBalance, setBillBeginningBalance] = useState<number | null>(null);
   const [billEndingBalance, setBillEndingBalance] = useState<number | null>(null);
-  // 计算逻辑说明「费用分类统计映射」表格的搜索关键字
-  const [jd1MappingSearch, setJd1MappingSearch] = useState('');
   // 各平台推广费（GET /cost-category-stat 中 infoName 不为 null 的行）
   const { promotionGroups, promotionLoading, loadPromotionFee, resetPromotionFee } =
     usePromotionFee();
@@ -553,6 +548,20 @@ const JdExtendCostPanel: React.FC = () => {
     );
     const currentPeriodExpense = expenseJd1Sum - expenseJd2Value;
 
+    // 逐项拆解（说明面板展示用，不影响计算）
+    const collectionBaseItems = COLLECTION_A_CATEGORIES.filter(
+      (desc) => typeof jd1SummaryRow[desc] === 'number' && jd1SummaryRow[desc] !== 0,
+    ).map((desc) => ({ label: `${desc}（总计行）`, value: jd1SummaryRow[desc] as number }));
+    const collectionDeductItems = COLLECTION_DEDUCT_CATEGORIES.filter(
+      (cat) => typeof jd2Row[cat] === 'number' && jd2Row[cat] !== 0,
+    ).map((cat) => ({ label: `${cat}（钱包支出，扣减）`, value: -(jd2Row[cat] as number) }));
+    const expenseJd1Items = EXPENSE_JD1_CATEGORIES.filter(
+      (desc) => typeof jd1SummaryRow[desc] === 'number' && jd1SummaryRow[desc] !== 0,
+    ).map((desc) => ({ label: `${desc}（总计行）`, value: jd1SummaryRow[desc] as number }));
+    const expenseJd2Items = EXPENSE_JD2_CATEGORIES.filter(
+      (cat) => typeof jd2Row[cat] === 'number' && jd2Row[cat] !== 0,
+    ).map((cat) => ({ label: `${cat}（钱包支出，扣减）`, value: -(jd2Row[cat] as number) }));
+
     // 上月余额 = 各渠道月账单的期初余额（beginningBalance）
     // 期末余额 = 各渠道月账单的期末余额（endingBalance）
     // 取不到即为 null（表格显示 -），不再用「上月余额 + 本月入账」推算
@@ -580,6 +589,10 @@ const JdExtendCostPanel: React.FC = () => {
         withdraw: withdrawValue,
         checkSum,
         currentMonthIn,
+        collectionBaseItems,
+        collectionDeductItems,
+        expenseJd1Items,
+        expenseJd2Items,
       },
     ];
   }, [
@@ -723,13 +736,14 @@ const JdExtendCostPanel: React.FC = () => {
                 ? `${currentShopName} ${currentYearMonth} 京东费用统计`
                 : '京东费用统计'
             }
-            onOpenLogic={() => setLogicVisible(true)}
+            logicOpen={logicVisible}
+            onOpenLogic={() => setLogicVisible((prev) => !prev)}
           />
         }
         open={modalVisible}
         onCancel={handleCloseModal}
         footer={null}
-        width={1500}
+        width={logicVisible ? 1820 : 1500}
         destroyOnClose
         maskClosable={false}
         styles={{ body: { padding: '12px 16px' } }}
@@ -775,333 +789,386 @@ const JdExtendCostPanel: React.FC = () => {
           }
         `}</style>
 
-        {/* 京东余额对账（汇总表，置于最上方，列顺序与样式参考拼多多「费用统计」最上面那张表） */}
-        <div className="stat-section-title">京东余额对账</div>
-        <Table
-          columns={jdBalanceColumns}
-          dataSource={jdBalanceSummary}
-          rowKey={() => 'jd-balance'}
-          loading={modalLoading}
-          size="small"
-          className="jd1-table-small"
-          pagination={false}
-          scroll={{ x: 1100 }}
-          style={{ marginBottom: 16 }}
-        />
-
-        {/* 各平台推广费（infoName 不为 null 的行；无数据时整块不渲染） */}
-        <PromotionFeeBlock
-          groups={promotionGroups}
-          yearMonth={currentYearMonth}
-          platform="京东"
-          className="jd1-table-small"
-          loading={promotionLoading}
-        />
-
-        {/* 计算逻辑说明：3 段表格的数据来源 + 本月入账的公式 */}
-        <LogicInfoModal open={logicVisible} onClose={() => setLogicVisible(false)}>
-          <div
-            style={{
-              background: '#f5f5f5',
-              padding: '8px 12px',
-              borderRadius: '4px',
-              fontSize: 12,
-              margin: 0,
-            }}
-          >
+        <LogicInfoSplitLayout
+          logicOpen={logicVisible}
+          onClose={() => setLogicVisible(false)}
+          summary={
+            <LogicBreakdown
+              title="本店本月逐项拆解（数据来自下方两张表）"
+              groups={[
+                {
+                  title: '一、收款：收款基数（账单收支计算列表「总计行」各列）',
+                  items: jdBalanceSummary[0]?.collectionBaseItems || [],
+                  subtotal: (jdBalanceSummary[0]?.collectionBaseItems || []).reduce(
+                    (s, it) => s + it.value,
+                    0,
+                  ),
+                  subtotalLabel: '收款基数',
+                },
+                {
+                  title: '二、收款：扣减项（京东钱包支出分类统计，已取负）',
+                  items: jdBalanceSummary[0]?.collectionDeductItems || [],
+                  subtotal: (jdBalanceSummary[0]?.collectionDeductItems || []).reduce(
+                    (s, it) => s + it.value,
+                    0,
+                  ),
+                  subtotalLabel: '扣减合计',
+                  formula: (
+                    <>
+                      {(jdBalanceSummary[0]?.collectionBaseItems || [])
+                        .reduce((s, it) => s + it.value, 0)
+                        .toFixed(2)}
+                      （收款基数） +{' '}
+                      {(jdBalanceSummary[0]?.collectionDeductItems || [])
+                        .reduce((s, it) => s + it.value, 0)
+                        .toFixed(2)}
+                      （扣减） ={' '}
+                      <strong>{formatSignedValue(jdBalanceSummary[0]?.collection ?? 0)}</strong>
+                      （收款）
+                    </>
+                  ),
+                },
+                {
+                  title: '三、本期费用：费用基数（总计行各列）',
+                  items: jdBalanceSummary[0]?.expenseJd1Items || [],
+                  subtotal: (jdBalanceSummary[0]?.expenseJd1Items || []).reduce(
+                    (s, it) => s + it.value,
+                    0,
+                  ),
+                  subtotalLabel: '费用基数',
+                },
+                {
+                  title: '四、本期费用：钱包扣减（京东联盟 / 运营服务费，已取负）',
+                  items: jdBalanceSummary[0]?.expenseJd2Items || [],
+                  subtotal: (jdBalanceSummary[0]?.expenseJd2Items || []).reduce(
+                    (s, it) => s + it.value,
+                    0,
+                  ),
+                  subtotalLabel: '扣减合计',
+                  formula: (
+                    <>
+                      {(jdBalanceSummary[0]?.expenseJd1Items || [])
+                        .reduce((s, it) => s + it.value, 0)
+                        .toFixed(2)}
+                      （费用基数） +{' '}
+                      {(jdBalanceSummary[0]?.expenseJd2Items || [])
+                        .reduce((s, it) => s + it.value, 0)
+                        .toFixed(2)}
+                      （扣减） ={' '}
+                      <strong>
+                        {formatSignedValue(jdBalanceSummary[0]?.currentPeriodExpense ?? 0)}
+                      </strong>
+                      （本期费用）
+                    </>
+                  ),
+                },
+                {
+                  title: '五、提现',
+                  items: [
+                    {
+                      label: '提现（京东钱包支出分类统计）',
+                      value: jdBalanceSummary[0]?.withdraw,
+                    },
+                  ],
+                },
+              ]}
+              result={[
+                { label: '上月余额', value: jdBalanceSummary[0]?.lastMonthBalance },
+                { label: '收款', value: jdBalanceSummary[0]?.collection },
+                {
+                  label: '本期费用',
+                  value: jdBalanceSummary[0]?.currentPeriodExpense,
+                },
+                { label: '提现', value: jdBalanceSummary[0]?.withdraw },
+                {
+                  label: '校验 = 期末 −（上月 + 本期费用 + 收款 − 提现）',
+                  value: jdBalanceSummary[0]?.checkSum,
+                  check: true,
+                },
+                { label: '期末余额', value: jdBalanceSummary[0]?.endBalance },
+                {
+                  label: '本月入账（只展示，不参与校验）',
+                  value: jdBalanceSummary[0]?.currentMonthIn,
+                },
+              ]}
+              totalFormula={
+                <>
+                  {formatSignedValue(jdBalanceSummary[0]?.endBalance ?? 0)}（期末） −（
+                  {formatSignedValue(jdBalanceSummary[0]?.lastMonthBalance ?? 0)}（上月） +{' '}
+                  {formatSignedValue(jdBalanceSummary[0]?.currentPeriodExpense ?? 0)}
+                  （本期费用） + {formatSignedValue(jdBalanceSummary[0]?.collection ?? 0)}（收款） −
+                  {formatSignedValue(jdBalanceSummary[0]?.withdraw ?? 0)}（提现））={' '}
+                  {formatSignedValue(jdBalanceSummary[0]?.checkSum ?? 0)}（校验）
+                </>
+              }
+            />
+          }
+          note={
             <ul style={{ margin: 0, paddingLeft: 18 }}>
-              <li style={{ marginBottom: 4 }}>
-                <strong>京东余额对账：</strong>
+              <li>
+                <strong>页面核对顺序</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  <div>① 顶部「京东余额对账」：记下 上月余额、期末余额。</div>
+                  <div>
+                    ②
+                    展开「京东账单收支计算列表」，看最底部「总计行」；再对照「京东钱包支出分类统计」。
+                  </div>
+                  <div>③ 按第 1、2 点算 收款 / 本期费用 / 提现，再代入第 4 点公式。</div>
+                </div>
+              </li>
+              <li>
+                <strong>一、收款怎么取（看两个表）</strong>
                 <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
                   <div>
-                    <strong>上月余额</strong> = 各渠道月账单的期初余额（beginningBalance）
+                    · 收款基数 = 总计行的 代收配送费 + 货款 + 价保扣款 + 平台券价保补贴 +
+                    平台券价保补贴佣金 + 售后卖家赔付费 + 综合违约金。
                   </div>
                   <div>
-                    <strong>期末余额</strong> = 各渠道月账单的期末余额（endingBalance）
+                    · 扣减项 = 钱包支出分类统计里的 直赔代扣 + 违约金 + 价保 + 售后 + 先行赔付 +
+                    挽单补偿险。
                   </div>
+                  <div>· 收款 = 收款基数 − 扣减项。</div>
+                  <div>· 页面上没有出现的列，按 0 算。</div>
+                </div>
+              </li>
+              <li>
+                <strong>二、本期费用怎么取（看两个表）</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
                   <div>
-                    <strong>本月入账</strong> = 京东账单收支计算列表的合计 −
-                    {DEDUCT_CATEGORIES.map((c) => c).join('、')}共{DEDUCT_CATEGORIES.length} 项
+                    · 费用基数 = 总计行的 代收白条网络推广技术服务费 + 交易服务费 + 随单送的京豆 +
+                    运费保险服务费 + 价保返佣 + 佣金 + 直营服务费 + 商品保险服务费 +
+                    智能礼金新客推广费 + 中转履约服务费。
                   </div>
-                  <div>
-                    <strong>本期费用</strong> ={' '}
-                    {EXPENSE_JD1_CATEGORIES.map((c) => `总计的${c}`).join(' + ')}−{' '}
-                    {EXPENSE_JD2_CATEGORIES.join(' − ')}
-                    <div style={{ marginLeft: 16 }}>
-                      （前 {EXPENSE_JD1_CATEGORIES.length}{' '}
-                      项取自账单收支计算列表「总计行」对应列的纵向合计；
-                      {EXPENSE_JD2_CATEGORIES.join('、')}取自钱包支出分类统计）
-                    </div>
-                  </div>
-                  <div>
-                    <strong>收款</strong> = A − 直赔代扣 − 违约金 − 价保 − 售后 − 先行赔付 −
-                    挽单补偿险
-                  </div>
-                  <div style={{ marginLeft: 16 }}>
-                    A = {COLLECTION_A_CATEGORIES.map((c) => `账单收支总计行的${c}`).join(' + ')}；
-                    扣减项里 直赔代扣/违约金/价保/售后/先行赔付/挽单补偿险 取自钱包支出分类统计
-                  </div>
-                  <div>
-                    <strong>校验</strong> = 期末余额 − （上月余额 + 本期费用 + 收款 − 提现），
-                    提现取自钱包支出分类统计（上方「提现」列同源）；|值| &lt; 0.001 显示绿色
-                    0.00，否则红色显示实际差异
+                  <div>· 再减钱包支出里的 京东联盟、运营服务费。</div>
+                  <div>· 本期费用 = 费用基数 − 京东联盟 − 运营服务费。</div>
+                  <div>· 页面金额本身带正负号，直接按上面的加 / 减符号代入，不要取绝对值。</div>
+                  <div style={{ color: '#cf1322' }}>
+                    注意：下方「费用分类统计」表含「其他」类（货款等），不要整表加总当本期费用。
                   </div>
                 </div>
               </li>
-              <li style={{ marginBottom: 2 }}>
-                <strong>京东钱包支出分类统计：</strong>
-                按钱包扣款的备注分类（提现、京东联盟、违约金等）展示每类本月共支出多少。
-              </li>
-              <li style={{ marginBottom: 2 }}>
-                <strong>京东账单收支计算列表：</strong>
-                按账单日期倒序展示本月的每一笔收支明细，每行是某一天的总览，每列是当天的某一类业务（如货款、佣金、交易服务费等）金额。
-              </li>
-              <li style={{ marginBottom: 2 }}>
-                <strong>表格最后一行：</strong>
-                是上个月最后一天（例 6 月 30 日）的结转凭证，把它也纳入对账便于和上月余额衔接。
-              </li>
-              <li style={{ marginBottom: 2 }}>
-                <strong>「总计行」：</strong>
-                所有日期的纵向合计，但会排除本月最后一天（例 7 月 31
-                日）；上月末日（6/30）正常参与合计。
-              </li>
-              <li style={{ marginBottom: 2 }}>
-                <strong>费用分类统计：</strong>
-                取「京东账单收支计算列表」总计行每列的合计，按固定映射归类为
-                分类-管报名称-业务描述；其中「推广费-京东联盟-京东联盟」的金额取自
-                「京东钱包支出分类统计」的京东联盟分类；「佣金」= 总计的佣金 +
-                总计的价保返佣（价保返佣不单独展示）；「直营服务费」「运营服务费」「中转履约服务费」
-                按 平台费用-直营服务费/运营服务费/中转履约服务费
-                归类。默认仅展示当月有对应业务描述的行；
-                交易服务费、直营服务费、运营服务费固定展示（无数据时金额显示 -）。
-                完整映射如下，可搜索 / 按分类、管报名称筛选：
-                <div style={{ marginTop: 8 }}>
-                  <Input
-                    placeholder="搜索分类 / 管报名称 / 业务描述"
-                    prefix={<SearchOutlined />}
-                    allowClear
-                    size="small"
-                    style={{ width: 240, marginBottom: 8 }}
-                    value={jd1MappingSearch}
-                    onChange={(e) => setJd1MappingSearch(e.target.value)}
-                  />
-                  <Table
-                    size="small"
-                    className="jd1-table-small"
-                    columns={[
-                      {
-                        title: '分类',
-                        dataIndex: 'major',
-                        key: 'major',
-                        width: 90,
-                        filters: Array.from(
-                          new Set(JD1_CATEGORY_MAPPING_ROWS.map((r) => r.major)),
-                        ).map((major) => ({ text: major, value: major })),
-                        onFilter: (value: React.Key | boolean, record: any) =>
-                          record.major === value,
-                        render: (text: string) => (
-                          <span style={{ fontWeight: 'bold' }}>{text}</span>
-                        ),
-                      },
-                      {
-                        title: '管报名称',
-                        dataIndex: 'category',
-                        key: 'category',
-                        width: 110,
-                        filters: Array.from(
-                          new Set(JD1_CATEGORY_MAPPING_ROWS.map((r) => r.category)),
-                        ).map((category) => ({ text: category, value: category })),
-                        onFilter: (value: React.Key | boolean, record: any) =>
-                          record.category === value,
-                      },
-                      { title: '业务描述', dataIndex: 'desc', key: 'desc' },
-                    ]}
-                    dataSource={JD1_CATEGORY_MAPPING_ROWS.filter(
-                      (r) =>
-                        !jd1MappingSearch ||
-                        r.major.includes(jd1MappingSearch) ||
-                        r.category.includes(jd1MappingSearch) ||
-                        r.desc.includes(jd1MappingSearch),
-                    )}
-                    pagination={false}
-                    scroll={{ y: 280 }}
-                    style={{ background: '#fff' }}
-                  />
-                  <div
-                    style={{
-                      marginTop: 6,
-                      color: '#595959',
-                      borderLeft: '3px solid #d9d9d9',
-                      paddingLeft: 8,
-                    }}
-                  >
-                    兜底：若接口返回了映射之外的业务描述列，会追加到末尾，归类为「空-空-该业务描述」。
+              <li>
+                <strong>三、提现 / 本月入账</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  <div>· 提现 = 「京东钱包支出分类统计」里的「提现」金额。</div>
+                  <div>
+                    · 本月入账 = 总计行「总计」− 钱包支出的
+                    提现、京东联盟、违约金、其他、价保、直赔代扣、售后、先行赔付、挽单补偿险、逆向价保险、运营服务费；只展示，不参与校验。
                   </div>
+                </div>
+              </li>
+              <li>
+                <strong>四、核对公式</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  <div>
+                    <strong>校验 = 期末余额 −（上月余额 + 本期费用 + 收款 − 提现）</strong>。
+                  </div>
+                  <div>
+                    余额缺失时表格显示「-」，校验按 0 代入；|校验| &lt; 0.001 显示绿色 0.00。
+                  </div>
+                  <div>总计行已排除本月最后一天（该行灰色）；上月末日结转凭证正常参与合计。</div>
                 </div>
               </li>
               <PromotionFeeLogicNote
                 promotionName="京准通"
-                extra="接口若返回旧名（期初余额 / 本期充值 / 本期消耗），前端会归一到标准字段后展示。"
+                extra="推广费块单独看，不参与上方余额对账。"
               />
+              <li>
+                <strong>附：费用分类统计映射（只影响下方明细表展示，不影响校验）</strong>
+                <LogicMappingTable
+                  title="分类 / 管报名称 / 业务描述映射表"
+                  columns={['分类', '管报名称', '业务描述', '数据来源']}
+                  rows={JD1_CATEGORY_MAPPING.map((m) => [
+                    m.major || '（未映射）',
+                    m.category || '（未映射）',
+                    m.desc,
+                    m.source === 'jd2' ? '京东钱包支出分类统计' : '账单收支计算列表总计行',
+                  ])}
+                />
+              </li>
             </ul>
-          </div>
-        </LogicInfoModal>
+          }
+        >
+          {/* 京东余额对账（汇总表，置于最上方，列顺序与样式参考拼多多「费用统计」最上面那张表） */}
+          <div className="stat-section-title">京东余额对账</div>
+          <Table
+            columns={jdBalanceColumns}
+            dataSource={jdBalanceSummary}
+            rowKey={() => 'jd-balance'}
+            loading={modalLoading}
+            size="small"
+            className="jd1-table-small"
+            pagination={false}
+            scroll={{ x: 1100 }}
+            style={{ marginBottom: 16 }}
+          />
 
-        {/* 京东钱包支出分类统计 */}
-        <div className="stat-section-title">
-          京东钱包支出分类统计
-          {jd2CategoryList.length > 0 && (
-            <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
-              （{jd2CategoryList.length} 个分类）
-            </span>
-          )}
-        </div>
-        <Table
-          columns={jd2Columns}
-          dataSource={pivotedJd2Data}
-          rowKey={() => 'jd2-summary'}
-          loading={modalLoading}
-          size="small"
-          className="jd1-table-small"
-          pagination={false}
-          scroll={{ x: jd2ScrollX }}
-          style={{ marginBottom: 24 }}
-        />
+          {/* 各平台推广费（infoName 不为 null 的行；无数据时整块不渲染） */}
+          <PromotionFeeBlock
+            groups={promotionGroups}
+            yearMonth={currentYearMonth}
+            platform="京东"
+            className="jd1-table-small"
+            loading={promotionLoading}
+          />
 
-        {/* 费用分类统计：取账单收支计算列表「总计行」每列合计，按 分类/管报名称 归类（样式参考拼多多费用统计） */}
-        <div className="stat-section-title">
-          费用分类统计
-          <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
-            （金额 = 京东账单收支计算列表「总计行」各业务列的合计；推广费-京东联盟
-            取自京东钱包支出分类统计）
-          </span>
-        </div>
-        <Table
-          columns={[
-            {
-              title: '分类',
-              dataIndex: 'major',
-              key: 'major',
-              width: 90,
-              render: (_: unknown, record: any) => {
-                const isFirst = jd1CategoryTable.majorFirstIndex[record.major] === record.keyIndex;
-                return {
-                  children: (
-                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{record.major}</span>
-                  ),
-                  props: { rowSpan: isFirst ? jd1CategoryTable.majorCount[record.major] : 0 },
-                };
-              },
-            },
-            {
-              title: '管报名称',
-              dataIndex: 'category',
-              key: 'category',
-              width: 100,
-              render: (_: unknown, record: any) => {
-                const catKey = `${record.major}-${record.category}`;
-                const isFirst = jd1CategoryTable.categoryFirstIndex[catKey] === record.keyIndex;
-                return {
-                  children: (
-                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{record.category}</span>
-                  ),
-                  props: { rowSpan: isFirst ? jd1CategoryTable.categoryCount[catKey] : 0 },
-                };
-              },
-            },
-            {
-              title: '业务描述',
-              dataIndex: 'desc',
-              key: 'desc',
-              // 动态宽度：按最长的业务描述字数估算（fontSize 12 + 左右 padding 8×2 + 余量）
-              width: jd1DescColumnWidth,
-              render: (text: string) => <span style={{ fontSize: 12 }}>{text}</span>,
-            },
-            {
-              title: '金额',
-              dataIndex: 'amount',
-              key: 'amount',
-              // 不设宽度：占满表格剩余宽度
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                  {typeof value === 'number' ? value.toFixed(2) : '-'}
-                </span>
-              ),
-            },
-          ]}
-          dataSource={jd1CategoryTable.rows}
-          rowKey="key"
-          loading={modalLoading}
-          size="small"
-          className="jd1-table-small jd-category-table"
-          bordered
-          pagination={false}
-          style={{ marginBottom: 24 }}
-        />
-
-        {/* 京东账单收支计算列表：默认收起，点击展开查看明细 */}
-        <Collapse defaultActiveKey={[]}>
-          <Collapse.Panel
-            key="jd1"
-            header={
-              <span style={{ fontSize: 14, fontWeight: 500 }}>
-                京东账单收支计算列表
-                {(jd1Data.length > 0 || lastMonthJd1CalculateStat.length > 0) && (
-                  <span
-                    style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}
-                  >
-                    （{pivotedJd1Data.length} 个日期 /{' '}
-                    {jd1Data.length + lastMonthJd1CalculateStat.length} 条）
-                  </span>
-                )}
+          {/* 京东钱包支出分类统计 */}
+          <div className="stat-section-title">
+            京东钱包支出分类统计
+            {jd2CategoryList.length > 0 && (
+              <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
+                （{jd2CategoryList.length} 个分类）
               </span>
-            }
-          >
-            <Table
-              columns={jd1Columns}
-              dataSource={pivotedJd1Data}
-              rowKey="billDate"
-              loading={modalLoading}
-              size="small"
-              className="jd1-table-small"
-              scroll={{ x: jd1ScrollX }}
-              pagination={false}
-              // 第一行 = 本月最后一天（如 2026-07-31），已从总计行排除，背景标灰
-              rowClassName={(record) =>
-                record.billDate === lastDayOfCurrentMonth ? 'jd1-excluded-row' : ''
+            )}
+          </div>
+          <Table
+            columns={jd2Columns}
+            dataSource={pivotedJd2Data}
+            rowKey={() => 'jd2-summary'}
+            loading={modalLoading}
+            size="small"
+            className="jd1-table-small"
+            pagination={false}
+            scroll={{ x: jd2ScrollX }}
+            style={{ marginBottom: 24 }}
+          />
+
+          {/* 费用分类统计：取账单收支计算列表「总计行」每列合计，按 分类/管报名称 归类（样式参考拼多多费用统计） */}
+          <div className="stat-section-title">
+            费用分类统计
+            <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
+              （金额 = 京东账单收支计算列表「总计行」各业务列的合计；推广费-京东联盟
+              取自京东钱包支出分类统计）
+            </span>
+          </div>
+          <Table
+            columns={[
+              {
+                title: '分类',
+                dataIndex: 'major',
+                key: 'major',
+                width: 90,
+                render: (_: unknown, record: any) => {
+                  const isFirst =
+                    jd1CategoryTable.majorFirstIndex[record.major] === record.keyIndex;
+                  return {
+                    children: (
+                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>{record.major}</span>
+                    ),
+                    props: { rowSpan: isFirst ? jd1CategoryTable.majorCount[record.major] : 0 },
+                  };
+                },
+              },
+              {
+                title: '管报名称',
+                dataIndex: 'category',
+                key: 'category',
+                width: 100,
+                render: (_: unknown, record: any) => {
+                  const catKey = `${record.major}-${record.category}`;
+                  const isFirst = jd1CategoryTable.categoryFirstIndex[catKey] === record.keyIndex;
+                  return {
+                    children: (
+                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>{record.category}</span>
+                    ),
+                    props: { rowSpan: isFirst ? jd1CategoryTable.categoryCount[catKey] : 0 },
+                  };
+                },
+              },
+              {
+                title: '业务描述',
+                dataIndex: 'desc',
+                key: 'desc',
+                // 动态宽度：按最长的业务描述字数估算（fontSize 12 + 左右 padding 8×2 + 余量）
+                width: jd1DescColumnWidth,
+                render: (text: string) => <span style={{ fontSize: 12 }}>{text}</span>,
+              },
+              {
+                title: '金额',
+                dataIndex: 'amount',
+                key: 'amount',
+                // 不设宽度：占满表格剩余宽度
+                render: (value: number) => (
+                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>
+                    {typeof value === 'number' ? value.toFixed(2) : '-'}
+                  </span>
+                ),
+              },
+            ]}
+            dataSource={jd1CategoryTable.rows}
+            rowKey="key"
+            loading={modalLoading}
+            size="small"
+            className="jd1-table-small jd-category-table"
+            bordered
+            pagination={false}
+            style={{ marginBottom: 24 }}
+          />
+
+          {/* 京东账单收支计算列表：默认收起，点击展开查看明细 */}
+          <Collapse defaultActiveKey={[]}>
+            <Collapse.Panel
+              key="jd1"
+              header={
+                <span style={{ fontSize: 14, fontWeight: 500 }}>
+                  京东账单收支计算列表
+                  {(jd1Data.length > 0 || lastMonthJd1CalculateStat.length > 0) && (
+                    <span
+                      style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}
+                    >
+                      （{pivotedJd1Data.length} 个日期 /{' '}
+                      {jd1Data.length + lastMonthJd1CalculateStat.length} 条）
+                    </span>
+                  )}
+                </span>
               }
-              summary={
-                pivotedJd1Data.length > 0
-                  ? () => (
-                      <Table.Summary.Row
-                        style={{ background: '#fafafa' }}
-                        className="jd1-summary-row"
-                      >
-                        {/* 账单日期列：总计标签 */}
-                        <Table.Summary.Cell index={0} align="left">
-                          <span style={{ fontSize: 12, fontWeight: 'bold' }}>总计</span>
-                        </Table.Summary.Cell>
-                        {/* 业务描述列：每列总和 */}
-                        {jd1BusinessDescList.map((desc, idx) => (
-                          <Table.Summary.Cell key={desc} index={idx + 1} align="left">
+            >
+              <Table
+                columns={jd1Columns}
+                dataSource={pivotedJd1Data}
+                rowKey="billDate"
+                loading={modalLoading}
+                size="small"
+                className="jd1-table-small"
+                scroll={{ x: jd1ScrollX }}
+                pagination={false}
+                // 第一行 = 本月最后一天（如 2026-07-31），已从总计行排除，背景标灰
+                rowClassName={(record) =>
+                  record.billDate === lastDayOfCurrentMonth ? 'jd1-excluded-row' : ''
+                }
+                summary={
+                  pivotedJd1Data.length > 0
+                    ? () => (
+                        <Table.Summary.Row
+                          style={{ background: '#fafafa' }}
+                          className="jd1-summary-row"
+                        >
+                          {/* 账单日期列：总计标签 */}
+                          <Table.Summary.Cell index={0} align="left">
+                            <span style={{ fontSize: 12, fontWeight: 'bold' }}>总计</span>
+                          </Table.Summary.Cell>
+                          {/* 业务描述列：每列总和 */}
+                          {jd1BusinessDescList.map((desc, idx) => (
+                            <Table.Summary.Cell key={desc} index={idx + 1} align="left">
+                              <span style={{ fontSize: 12, fontWeight: 'bold' }}>
+                                {jd1SummaryRow[desc].toFixed(2)}
+                              </span>
+                            </Table.Summary.Cell>
+                          ))}
+                          {/* 总计列：所有行总计的总和 */}
+                          <Table.Summary.Cell index={jd1BusinessDescList.length + 1} align="left">
                             <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                              {jd1SummaryRow[desc].toFixed(2)}
+                              {jd1SummaryRow.total.toFixed(2)}
                             </span>
                           </Table.Summary.Cell>
-                        ))}
-                        {/* 总计列：所有行总计的总和 */}
-                        <Table.Summary.Cell index={jd1BusinessDescList.length + 1} align="left">
-                          <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                            {jd1SummaryRow.total.toFixed(2)}
-                          </span>
-                        </Table.Summary.Cell>
-                      </Table.Summary.Row>
-                    )
-                  : undefined
-              }
-            />
-          </Collapse.Panel>
-        </Collapse>
+                        </Table.Summary.Row>
+                      )
+                    : undefined
+                }
+              />
+            </Collapse.Panel>
+          </Collapse>
+        </LogicInfoSplitLayout>
       </Modal>
     </>
   );

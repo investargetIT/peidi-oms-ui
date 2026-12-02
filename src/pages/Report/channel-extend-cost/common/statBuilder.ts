@@ -39,6 +39,12 @@ export interface SummaryRow {
   calculatedBalance: number;
   /** 校验 = calculatedBalance - endBalance，绝对值 < 0.001 视为平衡 */
   checkDiff: number;
+  /** 逐项拆解（说明面板展示用，不影响计算）：收款 / 费用 / 提现各自按业务编码列出 */
+  breakdown?: {
+    collection: { label: string; value: number }[];
+    expense: { label: string; value: number }[];
+    withdraw: { label: string; value: number }[];
+  };
 }
 
 export interface DetailRow {
@@ -163,6 +169,29 @@ export function buildStatResult(args: BuildStatResultArgs): StatResult {
     interest,
     calculatedBalance,
     checkDiff,
+    breakdown: {
+      collection: detailData
+        .filter((it) => summaryGroups[0].codes.includes(it.businessCode))
+        .filter((it) => (it.calculate || 0) !== 0)
+        .map((it) => ({
+          label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
+          value: it.calculate || 0,
+        })),
+      expense: detailData
+        .filter((it) => summaryGroups[1].codes.includes(it.businessCode))
+        .filter((it) => (it.calculate || 0) !== 0)
+        .map((it) => ({
+          label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
+          value: it.calculate || 0,
+        })),
+      withdraw: detailData
+        .filter((it) => summaryGroups[2].codes.includes(it.businessCode))
+        .filter((it) => (it.calculate || 0) !== 0)
+        .map((it) => ({
+          label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
+          value: it.calculate || 0,
+        })),
+    },
   };
 
   // === 3. 明细 + rowSpan 聚合 ===
@@ -184,7 +213,7 @@ export function buildStatResult(args: BuildStatResultArgs): StatResult {
     categoryExpenseSum[cat] = (categoryExpenseSum[cat] || 0) + (it.totalExpense || 0);
   });
 
-  const detail: DetailRow[] = sorted.map((it, idx) => {
+  const detail: DetailRow[] = sorted.map((it) => {
     const cat = getFeeCategory(it.businessCode);
     return {
       feeMajorCategory: getFeeMajorCategory(cat),

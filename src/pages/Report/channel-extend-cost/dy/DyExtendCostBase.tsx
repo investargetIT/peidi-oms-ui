@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Select, Table, Space, Modal, message, DatePicker, Tooltip } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -12,7 +12,7 @@ import { displayShopName } from '../common/shopNameMap';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import PromotionFeeBlock from '../shared/PromotionFeeBlock';
 import { usePromotionFee } from '../shared/usePromotionFee';
-import { LogicInfoModal, ModalTitleWithLogic } from '../shared/LogicInfoModal';
+import { LogicInfoPanel, ModalTitleWithLogic, LogicBreakdown } from '../shared/LogicInfoModal';
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
 import { dyBizDescOf, dyColumnMetaOf, sortDyRowsByCategory } from './dyFeeMapping';
 
@@ -104,6 +104,8 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
   // 抖音费用统计弹窗状态
   const [statModalVisible, setStatModalVisible] = useState(false);
   const [logicVisible, setLogicVisible] = useState(false);
+  /** 说明并排布局根节点：展开说明时要锁死 Modal body 外层滚动，避免出现第二个滚动条 */
+  const dyLayoutRef = useRef<HTMLDivElement>(null);
   const [statModalTitle, setStatModalTitle] = useState('');
   const [statLoading, setStatLoading] = useState(false);
   // 抖音费用明细（按业务分类）：新接口 /dy-cost-stat 返回
@@ -191,11 +193,9 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
   };
 
   // 打开抖音费用统计弹窗
-  // 打开抖音费用统计弹窗：
   //   1) 抖音费用明细（按业务分类）：新接口 GET /dy-cost-stat，返回 { shopId, yearMonth }
-  //   2) 抖音余额对账：与共享 Base / 天猫一致——
-  //        本期收款 / 本期费用 / 提现 = 老接口 GET /cost-category-stat 按业务编码汇总
-  //        期末 / 上月余额        = 各渠道月账单 endingBalance / beginningBalance
+  //   2) 抖音余额对账：本期收款 / 本期费用 / 提现按弹窗口径从 dy-cost-stat 汇总；
+  //      期末 / 上月余额 = 各渠道月账单 endingBalance / beginningBalance
   const openStatModal = async (record: FinanceChannelExtendCostItemVo) => {
     const wdtName = record.wdtName;
     const yearMonth = record.yearMonth;
@@ -546,20 +546,27 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     //   纯收支分类 → 收入金额（入账）＝首层 value 为正的部分；
     //   其余 → details 原值
     let incomeTotal = 0;
+    // 逐项拆解（说明面板展示用，不影响计算结果）
+    const incomeItems: { label: string; value: number }[] = [];
     dyStatData.forEach((cat) => {
       if (cat.name === '小额打款') {
-        if (typeof cat.value === 'number') {
-          incomeTotal += cat.value;
-        }
+        const v = typeof cat.value === 'number' ? cat.value : 0;
+        incomeTotal += v;
+        incomeItems.push({ label: `${cat.name || '-'}（取行金额）`, value: v });
         return;
       }
       if (cat.name && dyCategoryMeta.get(cat.name)?.pure) {
-        incomeTotal += typeof cat.value === 'number' && cat.value > 0 ? cat.value : 0;
+        const v = typeof cat.value === 'number' && cat.value > 0 ? cat.value : 0;
+        incomeTotal += v;
+        if (v !== 0) incomeItems.push({ label: `${cat.name}（纯收支，取正数）`, value: v });
         return;
       }
       const net = (cat.details || []).find((d) => d.name === '订单净收入');
       if (net && typeof net.value === 'number') {
         incomeTotal += net.value;
+        if (net.value !== 0) {
+          incomeItems.push({ label: `${cat.name || '-'}（取订单净收入）`, value: net.value });
+        }
       }
     });
 
@@ -572,17 +579,27 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
       return n < 0 ? n : -n;
     };
     let expenseTotal = 0;
+    let feeColumnTotal = 0; // 五费用列合计（说明面板展示用）
+    const feeItems: { label: string; value: number }[] = [];
     ['平台服务费', '佣金', '服务商佣金', '招商服务费', '站外推广费'].forEach((key) => {
-      expenseTotal += asNegative(dyStatSummaryRow[key]);
+      const v = asNegative(dyStatSummaryRow[key]);
+      feeColumnTotal += v;
+      if (v !== 0) feeItems.push({ label: key, value: v });
     });
+    expenseTotal += feeColumnTotal;
     const outgoOf = (cat: FinanceDyCostStatVo | undefined) =>
       cat && typeof cat.value === 'number' && cat.value < 0 ? cat.value : 0;
+    let pureExpenseTotal = 0; // 纯收支行「支出金额（出账）」合计（说明面板展示用）
+    const pureItems: { label: string; value: number }[] = [];
     dyStatData.forEach((cat) => {
       if (!cat.name || cat.name === '小额打款' || cat.name === '提现') return;
       if (dyCategoryMeta.get(cat.name)?.pure) {
-        expenseTotal += outgoOf(cat);
+        const v = outgoOf(cat);
+        pureExpenseTotal += v;
+        if (v !== 0) pureItems.push({ label: cat.name, value: v });
       }
     });
+    expenseTotal += pureExpenseTotal;
     //   3) 兼容：上门取件 / 退换货运费险 / 充值基础保证金 / 消费者赔付
     //      若未命中「纯收支」（罕见），仍单独把支出金额（出账）计入本期费用
     ['上门取件-支付快递费', '退换货运费险', '充值基础保证金', '消费者赔付'].forEach(
@@ -595,13 +612,17 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
       },
     );
     //   4) 分类为 平台费用 / 推广费用 的各行：其收入金额（入账，首层 value 为正的部分）计入本期费用（冲减）
+    const offsetItems: { label: string; value: number }[] = [];
     dyStatData.forEach((cat) => {
       const name = cat.name || '';
       if (!name) return;
       const category = dyBizDescOf(name).category;
       if (category !== '平台费用' && category !== '推广费用') return;
       const v = typeof cat.value === 'number' ? cat.value : 0;
-      if (v > 0) expenseTotal += v;
+      if (v > 0) {
+        expenseTotal += v;
+        offsetItems.push({ label: `${name}（平台/推广费用转正冲减）`, value: v });
+      }
     });
 
     const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
@@ -631,6 +652,12 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
       interest,
       calculatedBalance,
       checkDiff,
+      feeColumnTotal,
+      pureExpenseTotal,
+      incomeItems,
+      feeItems,
+      pureItems,
+      offsetItems,
     };
   }, [
     dyStatData,
@@ -641,6 +668,18 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     dyCategoryMeta,
     dyStatSummaryRow,
   ]);
+
+  // 展开说明时锁死 Modal body 的滚动：body 自带 max-height:74vh + overflow-y:auto，
+  // 内层高度与之取整不一致时会多出一层外层滚动条。抖音是独立布局，单独处理一次。
+  useEffect(() => {
+    const body = dyLayoutRef.current?.closest('.ant-modal-body') as HTMLElement | null;
+    if (!body || !logicVisible) return undefined;
+    const prevOverflow = body.style.overflow;
+    body.style.overflow = 'hidden';
+    return () => {
+      body.style.overflow = prevOverflow;
+    };
+  }, [logicVisible]);
 
   // 初始化加载（每个 tab 切换时都会重新挂载，因此 mount 时拉一次即可）
   useEffect(() => {
@@ -819,7 +858,11 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
       <Modal
         rootClassName="stat-stat-modal"
         title={
-          <ModalTitleWithLogic title={statModalTitle} onOpenLogic={() => setLogicVisible(true)} />
+          <ModalTitleWithLogic
+            title={statModalTitle}
+            logicOpen={logicVisible}
+            onOpenLogic={() => setLogicVisible((prev) => !prev)}
+          />
         }
         open={statModalVisible}
         onCancel={() => {
@@ -827,7 +870,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
           setLogicVisible(false);
         }}
         footer={null}
-        width={1200}
+        width={logicVisible ? 1720 : 1200}
         destroyOnClose
         maskClosable={false}
         styles={{ body: { padding: '12px 16px' } }}
@@ -855,638 +898,548 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
           }
         `}</style>
 
-        {/* 抖音余额对账（最上面的汇总表，列与共享 Base 的站内外推广费统计一致） */}
-        <div className="stat-section-title">抖音余额对账</div>
-        <Table
-          columns={[
-            {
-              title: '账单月份',
-              dataIndex: 'billMonth',
-              key: 'billMonth',
-              width: 80,
-              render: (text: string) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{text}</span>
-              ),
-            },
-            {
-              title: '平台',
-              dataIndex: 'platform',
-              key: 'platform',
-              width: 50,
-              render: (text: string) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{text}</span>
-              ),
-            },
-            {
-              title: '账户名称',
-              dataIndex: 'accountName',
-              key: 'accountName',
-              width: 200,
-              render: (text: string) => (
-                <Tooltip title={text}>
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      maxWidth: 184,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      verticalAlign: 'bottom',
-                      fontSize: 12,
-                      fontWeight: 'bold',
-                    }}
-                  >
-                    {text}
-                  </span>
-                </Tooltip>
-              ),
-            },
-            {
-              title: '期末余额（元）',
-              dataIndex: 'endBalance',
-              key: 'endBalance',
-              width: 110,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '上月余额',
-              dataIndex: 'lastMonthBalance',
-              key: 'lastMonthBalance',
-              width: 90,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '本期收款',
-              dataIndex: 'currentCollection',
-              key: 'currentCollection',
-              width: 110,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '本期费用',
-              dataIndex: 'currentExpense',
-              key: 'currentExpense',
-              width: 110,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '提现',
-              dataIndex: 'withdraw',
-              key: 'withdraw',
-              width: 80,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '结息',
-              dataIndex: 'interest',
-              key: 'interest',
-              width: 70,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '计算余额',
-              dataIndex: 'calculatedBalance',
-              key: 'calculatedBalance',
-              width: 100,
-              align: 'right' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
-              ),
-            },
-            {
-              title: '校验',
-              dataIndex: 'checkDiff',
-              key: 'checkDiff',
-              width: 80,
-              fixed: 'right' as const,
-              align: 'left' as const,
-              render: (value: number) => {
-                const num = value || 0;
-                const isBalanced = Math.abs(num) < 0.001;
-                const display = isBalanced ? '0.00' : num.toFixed(2);
-                return (
-                  <span
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 'bold',
-                      color: isBalanced ? 'green' : 'red',
-                    }}
-                  >
-                    {display}
-                  </span>
-                );
-              },
-            },
-          ]}
-          dataSource={statModalVisible ? [dySummary] : []}
-          rowKey="billMonth"
-          loading={statLoading}
-          size="small"
-          className="stat-table-small"
-          style={{ fontSize: 12, marginBottom: 16 }}
-          pagination={false}
-          scroll={{ x: 1030 }}
-        />
-
-        {/* 各平台推广费（infoName 不为 null 的行；无数据时整块不渲染） */}
-        <PromotionFeeBlock
-          groups={promotionGroups}
-          yearMonth={currentYearMonth}
-          platform={channel}
-          className="stat-table-small"
-          loading={promotionLoading}
-        />
-
-        {/* 计算逻辑说明 */}
-        <LogicInfoModal open={logicVisible} onClose={() => setLogicVisible(false)}>
+        <div
+          ref={dyLayoutRef}
+          style={{
+            display: 'flex',
+            alignItems: 'stretch',
+            gap: 16,
+            // 与共享布局一致：对齐 Modal body 的 74vh 并留安全余量，避免外层再出现滚动条
+            ...(logicVisible ? { height: 'calc(74vh - 28px)', minHeight: 360 } : null),
+          }}
+        >
           <div
             style={{
-              background: '#f5f5f5',
-              padding: '8px 12px',
-              borderRadius: '4px',
-              fontSize: 12,
-              margin: 0,
+              flex: 1,
+              minWidth: 0,
+              overflow: logicVisible ? 'auto' : 'visible',
+              paddingRight: logicVisible ? 4 : 0,
             }}
           >
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {/* 一、数据来源 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>一、数据来源（两个接口）</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>
-                    ① 明细表 / 余额对账明细 = 新接口 <code>GET /dy-cost-stat</code>（返回
-                    <code>
-                      name / value / details[{'{'}name,value{'}'}]
-                    </code>
-                    ）；
-                  </div>
-                  <div>
-                    ② 余额（上月余额 / 期末余额）= 各渠道月账单{' '}
-                    <code>POST /finance/zfb-bill/page</code> 的<code>beginningBalance</code>
-                    （上月/期初）和 <code>endingBalance</code>（本月期末）； 账单未生成 /
-                    未填余额时显示空值。
-                  </div>
-                </div>
-              </li>
-
-              {/* 二、明细表列结构与归类映射 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>二、明细表列结构与归类映射</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>
-                    固定 3 列：<strong>分类、管报名称、业务描述（分类别）</strong>
-                    ＝接口首层 name。其中 分类 / 管报名称
-                    按下方【行维度映射】由业务描述（分类别）归类， 映射硬编码在{' '}
-                    <code>dy/dyFeeMapping.ts</code>（弹窗与批量导出共用，改映射只改这一处）。
-                  </div>
-                  <div style={{ margin: '4px 0' }}>
-                    <strong>【行维度映射】业务描述（分类别）→ 分类 / 管报名称</strong>
-                    <table
-                      style={{
-                        borderCollapse: 'collapse',
-                        marginLeft: 16,
-                        fontSize: 12,
-                        background: '#fff',
-                      }}
-                    >
-                      <thead>
-                        <tr>
-                          {['业务描述（分类别）', '分类', '管报名称'].map((h) => (
-                            <th key={h} style={{ border: '1px solid #d9d9d9', padding: '2px 8px' }}>
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[
-                          ['上门取件-支付快递费', '平台费用', '运费争议赔付'],
-                          ['消费者赔付', '平台费用', '赔付'],
-                          ['退换货运费险', '平台费用', '运费险'],
-                          ['快递拦截费', '平台费用', '快递拦截费'],
-                          ['评价有礼', '推广费用', '评价有礼'],
-                          ['评价有礼活动资金回退', '推广费用', '评价有礼'],
-                          ['其他所有业务描述（兜底）', '其他', '其他'],
-                        ].map((r) => (
-                          <tr key={r[0]}>
-                            {r.map((c, i) => (
-                              <td
-                                key={i}
-                                style={{ border: '1px solid #d9d9d9', padding: '2px 8px' }}
-                              >
-                                {c}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div>
-                    <strong>行序与合并</strong>：明细行按分类分组排序（推广费用 → 平台费用 →
-                    其他，组内保持接口原序）；相同 分类 / 管报名称
-                    的相邻单元格合并展示（管报名称的合并不跨分类）。排序仅影响展示顺序，
-                    不影响各列合计与余额对账等求和口径。
-                  </div>
-                  <div>
-                    后接【动态明细列】：取所有分类 details 的 name 去重并集，
-                    <code>订单净收入</code> 固定为第一个 （即整体第 4
-                    列），其余按出现顺序；值取该分类 details 里对应项的值， 列宽超出显示省略号（悬停
-                    Tooltip 看全称）。
-                  </div>
-                  <div style={{ margin: '4px 0' }}>
-                    <strong>【列维度映射】动态明细列 → 费用分类（表头上方组头）</strong>
-                    <table
-                      style={{
-                        borderCollapse: 'collapse',
-                        marginLeft: 16,
-                        fontSize: 12,
-                        background: '#fff',
-                      }}
-                    >
-                      <thead>
-                        <tr>
-                          {['动态明细列', '费用分类组头'].map((h) => (
-                            <th key={h} style={{ border: '1px solid #d9d9d9', padding: '2px 8px' }}>
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[
-                          ['订单净收入', '其他'],
-                          ['平台服务费', '平台费用'],
-                          ['佣金 / 服务商佣金 / 招商服务费 / 站外推广费', '推广费用'],
-                          ['映射之外的新列（后端 details 出现新费用项）', '不显示组头（留空）'],
-                        ].map((r) => (
-                          <tr key={r[0]}>
-                            {r.map((c, i) => (
-                              <td
-                                key={i}
-                                style={{ border: '1px solid #d9d9d9', padding: '2px 8px' }}
-                              >
-                                {c}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div>
-                    注：列维度映射中还维护了「管报名称」字段，当前它与列名相同（订单净收入的与其费用分类相同），
-                    无额外信息，因此表头只保留费用分类一层组头；将来若出现不同值，可在该层之下恢复管报名称层。
-                  </div>
-                  <div>
-                    最右侧固定 2 列：收入金额（入账）、支出金额（出账）。 后端 details
-                    中的「动账金额」「收入金额」「支出金额」三项明细已从列名中滤除（与最右侧两列含义重复）。
-                  </div>
-                </div>
-              </li>
-
-              {/* 三、列取值口径 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>三、列取值口径</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>
-                    <strong>收入金额（入账）</strong> = 该分类首层 value &gt; 0 的部分，否则 0
-                  </div>
-                  <div>
-                    <strong>支出金额（出账）</strong> = 该分类首层 value &lt; 0
-                    的部分（保留负号），否则 0
-                  </div>
-                  <div>
-                    <strong>订单净收入</strong>（分三种情况，须先判断分类名）：
-                    <div style={{ marginLeft: 16 }}>
-                      <div>
-                        · <strong>小额打款</strong>：订单净收入 = 首层 value（注意：非 details
-                        里的值）；
-                      </div>
-                      <div>
-                        · <strong>纯收支分类</strong>（见第五点，除 小额打款 / 提现 /
-                        评价有礼活动资金回退 外）：订单净收入 = 收入金额（入账）；
-                      </div>
-                      <div>
-                        · <strong>其余分类（含 提现 / 评价有礼活动资金回退）</strong>：订单净收入 =
-                        details 里「订单净收入」原值。
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </li>
-
-              {/* 四、合计行 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>四、合计行</strong>＝每列所有分类的纵向相加。
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>· 订单净收入合计：按第三点“订单净收入”的分情况口径汇总；</div>
-                  <div>
-                    · 收入金额（入账）合计 = 各分类首层 value 正数之和； 支出金额（出账）合计 =
-                    各分类首层 value 负数之和。
-                  </div>
-                </div>
-              </li>
-
-              {/* 五、纯收支分类 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>五、纯收支分类（除 小额打款 / 提现 / 评价有礼活动资金回退）</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>
-                    定义：某分类除「收入金额（入账）/ 支出金额（出账）」外，其余明细列 （含
-                    订单净收入 及全部费用列）均为 0，即后端未给出任何费用拆分。
-                  </div>
-                  <div>
-                    规则：<strong>订单净收入 = 收入金额（入账）</strong>（首层 value
-                    为正的部分，否则 0）； 且该分类的<strong>支出金额（出账）</strong>（首层 value
-                    为负的部分，保留负号） 计入<strong>本期费用</strong>。
-                  </div>
-                  <div>
-                    典型如：上门取件-支付快递费 / 退换货运费险 / 充值基础保证金 / 消费者赔付
-                    等纯支出项。
-                  </div>
-                </div>
-              </li>
-
-              {/* 六、余额对账 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>六、余额对账表（顶部汇总表）字段</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>
-                    <strong>本期收款</strong> = 订单净收入合计（同一口径：小额打款取首层 value、
-                    纯收支分类取收入金额（入账）、其余取 details 原值）。
-                  </div>
-                  <div>
-                    <strong>本期费用</strong> = 平台服务费 + 佣金 + 服务商佣金 + 招商服务费 +
-                    站外推广费（五列的合计，保留负号）+ 除 小额打款 / 提现 / 评价有礼活动资金回退
-                    外各「纯收支」分类的支出金额（出账） + 分类为 平台费用 / 推广费用 的各行
-                    的收入金额（入账，冲减）。
-                  </div>
-                  <div>
-                    <strong>上月余额</strong> = 各渠道月账单的期初余额（beginningBalance）；
-                    <strong>期末余额</strong> = 各渠道月账单的期末余额（endingBalance）。
-                  </div>
-                  <div>
-                    <strong>提现</strong> = 「提现」分类行的支出金额（出账）；
-                    <strong>结息</strong>：默认 0。
-                  </div>
-                </div>
-              </li>
-
-              {/* 七、计算余额 / 校验 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>七、计算余额与校验</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>
-                    <strong>计算余额</strong> = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息
-                  </div>
-                  <div>
-                    <strong>校验</strong> = 计算余额 - 期末余额；|值| &lt; 0.001 显示绿色
-                    0.00，否则红色实际差异
-                  </div>
-                </div>
-              </li>
-
-              {/* 八、汇总费用表 */}
-              <li style={{ marginBottom: 6 }}>
-                <strong>八、汇总费用表（平台费用 + 推广费用）</strong>
-                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
-                  <div>
-                    仅取 分类 为<strong>平台费用 / 推广费用</strong>
-                    的数据，行分两类来源（行的数据取金额，列的数据取当列总计）：
-                  </div>
-                  <div>
-                    · <strong>首层分类行</strong>（业务描述（分类别）映射后属于平台费用 /
-                    推广费用）：金额 = 该分类首层 value（净额）＝「支出金额（出账）」（为负）
-                    ＋「收入金额（入账）」（为正），即出账与入账一并纳入；
-                  </div>
-                  <div>
-                    · <strong>费用列行</strong>（动态明细列的费用分类属于平台费用 / 推广费用，如
-                    平台服务费 / 佣金 / 服务商佣金 / 招商服务费 / 站外推广费）： 支出金额 =
-                    该列的纵向合计（当列总计）。
-                  </div>
-                  <div>
-                    行序：平台费用 → 推广费用；组内先首层分类行、后费用列行（保持出现顺序）； 相同
-                    分类 / 管报名称 的相邻单元格合并。
-                  </div>
-                  <div>
-                    <strong>合计</strong> = 本表各行金额之和（首层分类行已含「收入金额（入账）」，
-                    只含 平台费用 / 推广费用，不含 提现 等其他分类，
-                    与明细表「支出金额（出账）」列总计不同）。
-                  </div>
-                </div>
-              </li>
-              <PromotionFeeLogicNote promotionName="巨量千川服务费" />
-            </ul>
-          </div>
-        </LogicInfoModal>
-
-        {/* 汇总费用：只取 平台费用 / 推广费用；行取金额（首层分类行含收入金额）/ 费用列当列总计，合计 = 本表各行金额之和 */}
-        <div className="stat-section-title">
-          汇总费用
-          <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
-            （仅含 平台费用 / 推广费用；首层分类行取「首层 value 净额（含收入金额（入账））」，
-            费用列行取「当列总计」； 合计 = 本表各行金额之和）
-          </span>
-        </div>
-        <Table
-          columns={[
-            {
-              title: '分类',
-              dataIndex: 'category',
-              key: 'category',
-              width: 90,
-              render: (_: any, record: any, index: number) => ({
-                children: (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{record.category}</span>
-                ),
-                props: { rowSpan: dyExpenseRowSpans.category[index] },
-              }),
-            },
-            {
-              title: '管报名称',
-              dataIndex: 'mgmtName',
-              key: 'mgmtName',
-              width: 110,
-              render: (_: any, record: any, index: number) => ({
-                children: <span style={{ fontSize: 12 }}>{record.mgmtName}</span>,
-                props: { rowSpan: dyExpenseRowSpans.mgmtName[index] },
-              }),
-            },
-            {
-              title: '业务描述（分类别）',
-              dataIndex: 'desc',
-              key: 'desc',
-              width: 180,
-              render: (text: string) => <EllipsisTooltipCell title={text} />,
-            },
-            {
-              title: '支出金额',
-              dataIndex: 'amount',
-              key: 'amount',
-              align: 'left' as const,
-              render: (value: number) => (
-                <span style={{ fontSize: 12 }}>
-                  {typeof value === 'number' ? value.toFixed(2) : '0.00'}
-                </span>
-              ),
-            },
-          ]}
-          dataSource={statModalVisible ? dyExpenseSummaryRows : []}
-          rowKey="key"
-          loading={statLoading}
-          size="small"
-          bordered
-          className="stat-table-small dy-detail-table"
-          style={{ fontSize: 12, marginBottom: 16 }}
-          pagination={false}
-          summary={
-            dyExpenseSummaryRows.length > 0
-              ? () => (
-                  <Table.Summary.Row className="dy-stat-summary-row">
-                    {/* 合计：跨「分类 + 管报名称 + 业务描述（分类别）」三列；金额 = 本表各行金额之和（含收入金额（入账）） */}
-                    <Table.Summary.Cell index={0} align="left" colSpan={3}>
-                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>合计</span>
-                    </Table.Summary.Cell>
-                    <Table.Summary.Cell index={3} align="left">
-                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                        {dyExpenseSummaryRows
-                          .reduce(
-                            (acc, r) => acc + (typeof r.amount === 'number' ? r.amount : 0),
-                            0,
-                          )
-                          .toFixed(2)}
+            {/* 抖音余额对账（最上面的汇总表，列与共享 Base 的站内外推广费统计一致） */}
+            <div className="stat-section-title">抖音余额对账</div>
+            <Table
+              columns={[
+                {
+                  title: '账单月份',
+                  dataIndex: 'billMonth',
+                  key: 'billMonth',
+                  width: 80,
+                  render: (text: string) => (
+                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{text}</span>
+                  ),
+                },
+                {
+                  title: '平台',
+                  dataIndex: 'platform',
+                  key: 'platform',
+                  width: 50,
+                  render: (text: string) => (
+                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{text}</span>
+                  ),
+                },
+                {
+                  title: '账户名称',
+                  dataIndex: 'accountName',
+                  key: 'accountName',
+                  width: 200,
+                  render: (text: string) => (
+                    <Tooltip title={text}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          maxWidth: 184,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          verticalAlign: 'bottom',
+                          fontSize: 12,
+                          fontWeight: 'bold',
+                        }}
+                      >
+                        {text}
                       </span>
-                    </Table.Summary.Cell>
-                  </Table.Summary.Row>
-                )
-              : undefined
-          }
-        />
+                    </Tooltip>
+                  ),
+                },
+                {
+                  title: '期末余额（元）',
+                  dataIndex: 'endBalance',
+                  key: 'endBalance',
+                  width: 110,
+                  align: 'right' as const,
+                  render: (value: number) => (
+                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  ),
+                },
+                {
+                  title: '上月余额',
+                  dataIndex: 'lastMonthBalance',
+                  key: 'lastMonthBalance',
+                  width: 90,
+                  align: 'right' as const,
+                  render: (value: number) => (
+                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  ),
+                },
+                {
+                  title: '本期收款',
+                  dataIndex: 'currentCollection',
+                  key: 'currentCollection',
+                  width: 110,
+                  align: 'right' as const,
+                  render: (value: number) => (
+                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  ),
+                },
+                {
+                  title: '本期费用',
+                  dataIndex: 'currentExpense',
+                  key: 'currentExpense',
+                  width: 110,
+                  align: 'right' as const,
+                  render: (value: number) => (
+                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  ),
+                },
+                {
+                  title: '提现',
+                  dataIndex: 'withdraw',
+                  key: 'withdraw',
+                  width: 80,
+                  align: 'right' as const,
+                  render: (value: number) => (
+                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  ),
+                },
+                {
+                  title: '结息',
+                  dataIndex: 'interest',
+                  key: 'interest',
+                  width: 70,
+                  align: 'right' as const,
+                  render: (value: number) => (
+                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  ),
+                },
+                {
+                  title: '计算余额',
+                  dataIndex: 'calculatedBalance',
+                  key: 'calculatedBalance',
+                  width: 100,
+                  align: 'right' as const,
+                  render: (value: number) => (
+                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  ),
+                },
+                {
+                  title: '校验',
+                  dataIndex: 'checkDiff',
+                  key: 'checkDiff',
+                  width: 80,
+                  fixed: 'right' as const,
+                  align: 'left' as const,
+                  render: (value: number) => {
+                    const num = value || 0;
+                    const isBalanced = Math.abs(num) < 0.001;
+                    const display = isBalanced ? '0.00' : num.toFixed(2);
+                    return (
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 'bold',
+                          color: isBalanced ? 'green' : 'red',
+                        }}
+                      >
+                        {display}
+                      </span>
+                    );
+                  },
+                },
+              ]}
+              dataSource={statModalVisible ? [dySummary] : []}
+              rowKey="billMonth"
+              loading={statLoading}
+              size="small"
+              className="stat-table-small"
+              style={{ fontSize: 12, marginBottom: 16 }}
+              pagination={false}
+              scroll={{ x: 1030 }}
+            />
 
-        {/* 明细表：业务描述（分类别）= data 第一层 name；后续各列 = details 里各费用项 */}
-        <div className="stat-section-title">
-          抖音费用明细（按业务分类）
-          {dyStatData.length > 0 && (
-            <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
-              （共 {dyStatData.length} 项，最下面一行【合计】为每列总和）
-            </span>
-          )}
-        </div>
-        <Table
-          columns={[
-            // 分类、管报名称：按 dyFeeMapping 的硬编码映射由「业务描述（分类别）」归类，
-            // 未映射的业务描述兜底为 其他/其他；明细行已按分类分组排序，
-            // 相同 分类/管报名称 的相邻行通过 rowSpan 合并展示
-            {
-              title: '分类',
-              dataIndex: 'category',
-              key: 'category',
-              width: 90,
-              fixed: 'left' as const,
-              render: (_: any, record: FinanceDyCostStatVo, index: number) => ({
-                children: (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                    {dyBizDescOf(record.name).category}
-                  </span>
-                ),
-                props: { rowSpan: dyRowSpans.category[index] },
-              }),
-            },
-            {
-              title: '管报名称',
-              dataIndex: 'mgmtReportName',
-              key: 'mgmtReportName',
-              width: 110,
-              fixed: 'left' as const,
-              render: (_: any, record: FinanceDyCostStatVo, index: number) => ({
-                children: <span style={{ fontSize: 12 }}>{dyBizDescOf(record.name).mgmtName}</span>,
-                props: { rowSpan: dyRowSpans.mgmtName[index] },
-              }),
-            },
-            {
-              title: '业务描述（分类别）',
-              dataIndex: 'name',
-              key: 'name',
-              width: 180,
-              fixed: 'left' as const,
-              render: (text: string) => <EllipsisTooltipCell title={text} />,
-            },
-            ...dyFeeColumnGroups,
-          ]}
-          dataSource={statModalVisible ? dyDetailRows : []}
-          rowKey={(record, index) => `${record.name}-${index}`}
-          loading={statLoading}
-          size="small"
-          bordered
-          className="stat-table-small dy-detail-table"
-          style={{ fontSize: 12, marginBottom: 16 }}
-          pagination={false}
-          scroll={{ x: 420 + dyDetailColumnNames.length * 120 + 200 }}
-          summary={
-            dyStatData.length > 0
-              ? () => (
-                  <Table.Summary.Row className="dy-stat-summary-row">
-                    {/*
+            {/* 各平台推广费（infoName 不为 null 的行；无数据时整块不渲染） */}
+            <PromotionFeeBlock
+              groups={promotionGroups}
+              yearMonth={currentYearMonth}
+              platform={channel}
+              className="stat-table-small"
+              loading={promotionLoading}
+            />
+
+            {/* 汇总费用：只取 平台费用 / 推广费用；行取金额（首层分类行含收入金额）/ 费用列当列总计，合计 = 本表各行金额之和 */}
+            <div className="stat-section-title">
+              汇总费用
+              <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
+                （仅含 平台费用 / 推广费用；首层分类行取「首层 value 净额（含收入金额（入账））」，
+                费用列行取「当列总计」； 合计 = 本表各行金额之和）
+              </span>
+            </div>
+            <Table
+              columns={[
+                {
+                  title: '分类',
+                  dataIndex: 'category',
+                  key: 'category',
+                  width: 90,
+                  render: (_: any, record: any, index: number) => ({
+                    children: (
+                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>{record.category}</span>
+                    ),
+                    props: { rowSpan: dyExpenseRowSpans.category[index] },
+                  }),
+                },
+                {
+                  title: '管报名称',
+                  dataIndex: 'mgmtName',
+                  key: 'mgmtName',
+                  width: 110,
+                  render: (_: any, record: any, index: number) => ({
+                    children: <span style={{ fontSize: 12 }}>{record.mgmtName}</span>,
+                    props: { rowSpan: dyExpenseRowSpans.mgmtName[index] },
+                  }),
+                },
+                {
+                  title: '业务描述（分类别）',
+                  dataIndex: 'desc',
+                  key: 'desc',
+                  width: 180,
+                  render: (text: string) => <EllipsisTooltipCell title={text} />,
+                },
+                {
+                  title: '支出金额',
+                  dataIndex: 'amount',
+                  key: 'amount',
+                  align: 'left' as const,
+                  render: (value: number) => (
+                    <span style={{ fontSize: 12 }}>
+                      {typeof value === 'number' ? value.toFixed(2) : '0.00'}
+                    </span>
+                  ),
+                },
+              ]}
+              dataSource={statModalVisible ? dyExpenseSummaryRows : []}
+              rowKey="key"
+              loading={statLoading}
+              size="small"
+              bordered
+              className="stat-table-small dy-detail-table"
+              style={{ fontSize: 12, marginBottom: 16 }}
+              pagination={false}
+              summary={
+                dyExpenseSummaryRows.length > 0
+                  ? () => (
+                      <Table.Summary.Row className="dy-stat-summary-row">
+                        {/* 合计：跨「分类 + 管报名称 + 业务描述（分类别）」三列；金额 = 本表各行金额之和（含收入金额（入账）） */}
+                        <Table.Summary.Cell index={0} align="left" colSpan={3}>
+                          <span style={{ fontSize: 12, fontWeight: 'bold' }}>合计</span>
+                        </Table.Summary.Cell>
+                        <Table.Summary.Cell index={3} align="left">
+                          <span style={{ fontSize: 12, fontWeight: 'bold' }}>
+                            {dyExpenseSummaryRows
+                              .reduce(
+                                (acc, r) => acc + (typeof r.amount === 'number' ? r.amount : 0),
+                                0,
+                              )
+                              .toFixed(2)}
+                          </span>
+                        </Table.Summary.Cell>
+                      </Table.Summary.Row>
+                    )
+                  : undefined
+              }
+            />
+
+            {/* 明细表：业务描述（分类别）= data 第一层 name；后续各列 = details 里各费用项 */}
+            <div className="stat-section-title">
+              抖音费用明细（按业务分类）
+              {dyStatData.length > 0 && (
+                <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
+                  （共 {dyStatData.length} 项，最下面一行【合计】为每列总和）
+                </span>
+              )}
+            </div>
+            <Table
+              columns={[
+                // 分类、管报名称：按 dyFeeMapping 的硬编码映射由「业务描述（分类别）」归类，
+                // 未映射的业务描述兜底为 其他/其他；明细行已按分类分组排序，
+                // 相同 分类/管报名称 的相邻行通过 rowSpan 合并展示
+                {
+                  title: '分类',
+                  dataIndex: 'category',
+                  key: 'category',
+                  width: 90,
+                  fixed: 'left' as const,
+                  render: (_: any, record: FinanceDyCostStatVo, index: number) => ({
+                    children: (
+                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>
+                        {dyBizDescOf(record.name).category}
+                      </span>
+                    ),
+                    props: { rowSpan: dyRowSpans.category[index] },
+                  }),
+                },
+                {
+                  title: '管报名称',
+                  dataIndex: 'mgmtReportName',
+                  key: 'mgmtReportName',
+                  width: 110,
+                  fixed: 'left' as const,
+                  render: (_: any, record: FinanceDyCostStatVo, index: number) => ({
+                    children: (
+                      <span style={{ fontSize: 12 }}>{dyBizDescOf(record.name).mgmtName}</span>
+                    ),
+                    props: { rowSpan: dyRowSpans.mgmtName[index] },
+                  }),
+                },
+                {
+                  title: '业务描述（分类别）',
+                  dataIndex: 'name',
+                  key: 'name',
+                  width: 180,
+                  fixed: 'left' as const,
+                  render: (text: string) => <EllipsisTooltipCell title={text} />,
+                },
+                ...dyFeeColumnGroups,
+              ]}
+              dataSource={statModalVisible ? dyDetailRows : []}
+              rowKey={(record, index) => `${record.name}-${index}`}
+              loading={statLoading}
+              size="small"
+              bordered
+              className="stat-table-small dy-detail-table"
+              style={{ fontSize: 12, marginBottom: 16 }}
+              pagination={false}
+              scroll={{ x: 420 + dyDetailColumnNames.length * 120 + 200 }}
+              summary={
+                dyStatData.length > 0
+                  ? () => (
+                      <Table.Summary.Row className="dy-stat-summary-row">
+                        {/*
                       注意：Table.Summary.Cell 的 index 必须传「真实列下标」，
                       rc-table 会按列定义自动给合计行单元格应用 fixed-left/right 的 sticky 偏移。
                       首格 colSpan={3} 占了 分类/管报名称/业务描述（分类别） 3 列，
                       因此后续单元格 index 要从 3 开始，最后两列才能正确命中 fixed-right。
                     */}
-                    {/* 合计：跨「分类 + 管报名称 + 业务描述（分类别）」三列 */}
-                    <Table.Summary.Cell index={0} align="left" colSpan={3}>
-                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>合计</span>
-                    </Table.Summary.Cell>
-                    {dyDetailColumnNames.map((detailName, idx) => (
-                      <Table.Summary.Cell key={detailName} index={idx + 3} align="right">
-                        <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                          {dyStatSummaryRow[detailName] !== undefined
-                            ? dyStatSummaryRow[detailName].toFixed(2)
-                            : '0.00'}
-                        </span>
-                      </Table.Summary.Cell>
-                    ))}
-                    <Table.Summary.Cell
-                      key="收入金额"
-                      index={dyDetailColumnNames.length + 3}
-                      align="right"
-                    >
-                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                        {dyStatSummaryRow['收入金额']?.toFixed(2) ?? '0.00'}
-                      </span>
-                    </Table.Summary.Cell>
-                    <Table.Summary.Cell
-                      key="支出金额"
-                      index={dyDetailColumnNames.length + 4}
-                      align="right"
-                    >
-                      <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                        {dyStatSummaryRow['支出金额']?.toFixed(2) ?? '0.00'}
-                      </span>
-                    </Table.Summary.Cell>
-                  </Table.Summary.Row>
-                )
-              : undefined
-          }
-        />
+                        {/* 合计：跨「分类 + 管报名称 + 业务描述（分类别）」三列 */}
+                        <Table.Summary.Cell index={0} align="left" colSpan={3}>
+                          <span style={{ fontSize: 12, fontWeight: 'bold' }}>合计</span>
+                        </Table.Summary.Cell>
+                        {dyDetailColumnNames.map((detailName, idx) => (
+                          <Table.Summary.Cell key={detailName} index={idx + 3} align="right">
+                            <span style={{ fontSize: 12, fontWeight: 'bold' }}>
+                              {dyStatSummaryRow[detailName] !== undefined
+                                ? dyStatSummaryRow[detailName].toFixed(2)
+                                : '0.00'}
+                            </span>
+                          </Table.Summary.Cell>
+                        ))}
+                        <Table.Summary.Cell
+                          key="收入金额"
+                          index={dyDetailColumnNames.length + 3}
+                          align="right"
+                        >
+                          <span style={{ fontSize: 12, fontWeight: 'bold' }}>
+                            {dyStatSummaryRow['收入金额']?.toFixed(2) ?? '0.00'}
+                          </span>
+                        </Table.Summary.Cell>
+                        <Table.Summary.Cell
+                          key="支出金额"
+                          index={dyDetailColumnNames.length + 4}
+                          align="right"
+                        >
+                          <span style={{ fontSize: 12, fontWeight: 'bold' }}>
+                            {dyStatSummaryRow['支出金额']?.toFixed(2) ?? '0.00'}
+                          </span>
+                        </Table.Summary.Cell>
+                      </Table.Summary.Row>
+                    )
+                  : undefined
+              }
+            />
+          </div>
+
+          {/* 计算逻辑说明：右侧并排面板，不遮挡数据，可边看数据边看说明 */}
+          <LogicInfoPanel
+            open={logicVisible}
+            summary={
+              <LogicBreakdown
+                title="本店本月逐项拆解（每项 = 抖音费用明细表里的某一行或某列合计）"
+                groups={[
+                  {
+                    title: '一、本期费用之一：明细表【合计】行的五个费用列',
+                    items: dySummary.feeItems.map((it) => ({
+                      label: it.label,
+                      value: it.value,
+                      hint: '明细表【合计】行对应列',
+                    })),
+                    subtotal: dySummary.feeColumnTotal,
+                    subtotalLabel: '五费用列合计',
+                  },
+                  {
+                    title: '二、本期费用之二：纯收支行的「支出金额（出账）」',
+                    items: dySummary.pureItems.map((it) => ({
+                      label: it.label,
+                      value: it.value,
+                      hint: '该行订单净收入与五个费用列都是 0.00，只剩收入/支出金额',
+                    })),
+                    subtotal: dySummary.pureExpenseTotal,
+                    subtotalLabel: '纯收支行合计（带负号直接相加）',
+                  },
+                  {
+                    title: '三、本期费用合计 = 上面两组相加',
+                    items: [
+                      { label: '① 五费用列合计', value: dySummary.feeColumnTotal },
+                      {
+                        label: '② 纯收支行「支出金额（出账）」合计',
+                        value: dySummary.pureExpenseTotal,
+                      },
+                      ...(dySummary.offsetItems.length > 0
+                        ? [
+                            {
+                              label: '③ 平台费用 / 推广费用行为正的冲减',
+                              value: dySummary.offsetItems.reduce((s, it) => s + it.value, 0),
+                            },
+                          ]
+                        : []),
+                    ],
+                    subtotal: dySummary.currentExpense,
+                    subtotalLabel: '= 本期费用',
+                    formula: (
+                      <>
+                        <div>
+                          五费用列合计 {dySummary.feeColumnTotal.toFixed(2)} + 纯收支合计（
+                          {dySummary.pureExpenseTotal.toFixed(2)}）
+                          {dySummary.offsetItems.length > 0
+                            ? ` + 冲减 ${dySummary.offsetItems
+                                .reduce((s, it) => s + it.value, 0)
+                                .toFixed(2)}`
+                            : ''}
+                        </div>
+                        <div>
+                          = {dySummary.feeColumnTotal.toFixed(2)} + (
+                          {dySummary.pureExpenseTotal.toFixed(2)})
+                          {dySummary.offsetItems.length > 0
+                            ? ` + ${dySummary.offsetItems
+                                .reduce((s, it) => s + it.value, 0)
+                                .toFixed(2)}`
+                            : ''}
+                          {' = '}
+                          <strong>{dySummary.currentExpense.toFixed(2)}</strong>
+                        </div>
+                      </>
+                    ),
+                  },
+                  {
+                    title: '四、本期收款：明细表【合计】行「订单净收入」的逐行来源',
+                    items: dySummary.incomeItems.map((it) => ({
+                      label: it.label,
+                      value: it.value,
+                    })),
+                    subtotal: dySummary.currentCollection,
+                    subtotalLabel: '= 本期收款',
+                  },
+                  {
+                    title: '五、提现',
+                    items: [
+                      {
+                        label: '提现（明细表「提现」行）',
+                        value: dySummary.withdraw,
+                        hint: '取「支出金额（出账）」，负数',
+                      },
+                    ],
+                  },
+                ]}
+                result={[
+                  { label: '上月余额', value: dySummary.lastMonthBalance },
+                  { label: '本期收款', value: dySummary.currentCollection },
+                  { label: '本期费用', value: dySummary.currentExpense },
+                  { label: '提现', value: dySummary.withdraw },
+                  { label: '结息', value: dySummary.interest },
+                  { label: '计算余额', value: dySummary.calculatedBalance, bold: true },
+                  { label: '期末余额', value: dySummary.endBalance },
+                  { label: '校验', value: dySummary.checkDiff, check: true },
+                ]}
+              />
+            }
+          >
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              <li>
+                <strong>页面核对顺序</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  <div>① 顶部「抖音余额对账」：记下 上月余额、期末余额。</div>
+                  <div>
+                    ② 下方「抖音费用明细（按业务分类）」：按第 1、2、3 点算 收款 / 费用 / 提现。
+                  </div>
+                  <div>
+                    ③ 计算余额 = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息（结息固定 0）。
+                  </div>
+                  <div>④ 校验 = 计算余额 − 期末余额；顶部「校验」列 0.00（绿色）即平。</div>
+                  <div>注：「汇总费用」表只用于看平台费用 / 推广费用，不参与校验。</div>
+                </div>
+              </li>
+              <li>
+                <strong>一、本期收款</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  看明细表最下面【合计】行的「订单净收入」列，直接就是本期收款。
+                </div>
+              </li>
+              <li>
+                <strong>二、本期费用</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  <div>
+                    · 费用基数 = 【合计】行的 平台服务费 + 佣金 + 服务商佣金 + 招商服务费 +
+                    站外推广费（都保留负号）。
+                  </div>
+                  <div>
+                    · 纯收支行 = 除 小额打款 / 提现 / 评价有礼活动资金回退
+                    外，订单净收入以及页面上其余所有费用列（平台服务费 / 佣金 / 服务商佣金 /
+                    招商服务费 / 站外推广费）全是 0.00 的行。
+                  </div>
+                  <div>
+                    · 本期费用 = 费用基数 + 所有纯收支行的「支出金额（出账）」之和；
+                    <strong>这一列本身是负数，直接带着负号相加，不要取绝对值</strong>。
+                  </div>
+                  <div>
+                    · 只加「支出金额（出账）」列；收入类纯收支行（如 权益保险）这一列是
+                    0.00，不加。例：消费者赔付 页面「支出金额（出账）」是 -24.80，就按 -24.80
+                    加，不是 +3.80 / -28.60。
+                  </div>
+                </div>
+              </li>
+              <li>
+                <strong>三、提现 / 结息</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  <div>· 提现 = 明细表「提现」行的「支出金额（出账）」（负数）。</div>
+                  <div>· 结息固定 0。</div>
+                </div>
+              </li>
+              <li>
+                <strong>四、核对公式</strong>
+                <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
+                  <div>
+                    计算余额 = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息；校验 = 计算余额 −
+                    期末余额。
+                  </div>
+                  <div>
+                    上面「逐项拆解」里每一项都能在明细表对应行 /
+                    【合计】行找到同一个数，逐项加完即复现。
+                  </div>
+                </div>
+              </li>
+              <PromotionFeeLogicNote promotionName="巨量千川服务费" />
+            </ul>
+          </LogicInfoPanel>
+        </div>
       </Modal>
     </>
   );

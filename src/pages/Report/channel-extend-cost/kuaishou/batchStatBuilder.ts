@@ -69,7 +69,14 @@ export interface KuaishouDetailRow {
 
 export interface KuaishouBatchStatResult {
   /** 快手余额对账（顶部汇总表），income/expense/total 供合计行使用 */
-  summary: KuaishouBalanceSummary & { income: number; expense: number; total: number };
+  summary: KuaishouBalanceSummary & {
+    income: number;
+    expense: number;
+    total: number;
+    /** 逐项拆解（说明面板展示用） */
+    incomeItems: { label: string; value: number }[];
+    expenseItems: { label: string; value: number }[];
+  };
   /** 明细表行（按模板固定顺序） */
   rows: KuaishouDetailRow[];
   /** 分类合并单元格用：分类 -> 行数 / 首行下标 */
@@ -131,9 +138,14 @@ export function buildKuaishouStat(args: {
   // —— 汇总：本期收款 / 费用 取明细表行列合计（保证与展示完全一致）——
   let income = 0; // 本期收款 / 收入列之和（正数）
   let expense = 0; // 本期费用 / 支出列之和（保留负号）
+  // 逐项拆解（说明面板展示用，不影响计算）
+  const incomeItems: { label: string; value: number }[] = [];
+  const expenseItems: { label: string; value: number }[] = [];
   rows.forEach((r) => {
     income += r.income;
     expense += r.expense;
+    if (r.income !== 0) incomeItems.push({ label: r.name, value: r.income });
+    if (r.expense !== 0) expenseItems.push({ label: r.name, value: r.expense });
   });
 
   const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
@@ -160,6 +172,8 @@ export function buildKuaishouStat(args: {
     income,
     expense,
     total: income + expense,
+    incomeItems,
+    expenseItems,
   };
 
   // —— 分类列合并计数 / 首行下标 ——

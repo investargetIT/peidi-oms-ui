@@ -14,6 +14,13 @@ const StatModalTheme: React.FC = () => (
       border-radius: 12px;
       overflow: hidden;
     }
+    /* 展开说明时弹窗会加宽，限制不超过视口，避免最外层出现横向滚动条 */
+    .stat-stat-modal .ant-modal {
+      max-width: calc(100vw - 32px);
+    }
+    .stat-stat-modal .ant-modal-wrap {
+      overflow-x: hidden;
+    }
     .stat-stat-modal .ant-modal-header {
       margin-bottom: 0;
       padding-bottom: 12px;
@@ -23,6 +30,11 @@ const StatModalTheme: React.FC = () => (
       background: #f5f7fa !important;
       max-height: 74vh;
       overflow-y: auto;
+    }
+    /* 展开「计算逻辑说明」时：左右两栏各自滚动，
+       外层 body 不再出现第二个滚动条（否则一次滚轮会同时带动两层） */
+    .stat-stat-modal .ant-modal-body:has(.stat-logic-open-root) {
+      overflow: hidden !important;
     }
     .stat-stat-modal .ant-modal-body::-webkit-scrollbar {
       width: 8px;
