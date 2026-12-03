@@ -132,11 +132,12 @@ const MR_TYPE_LABELS: Record<number, string> = {
   10: '亚马逊',
   11: '沃尔玛山姆',
   12: '线下(U9)',
+  13: '京东1号店',
 };
 
 const ManagementReportTab: React.FC = () => {
   // 数据类型：1-线上 2-线下 3-沃尔玛 4-京东自营 5-天猫超市 6-天猫闪购
-  // 7-招行内购 8-宁波银行 9-天猫国际 10-亚马逊
+  // 7-招行内购 8-宁波银行 9-天猫国际 10-亚马逊 11-沃尔玛山姆 12-线下(U9) 13-京东1号店
   const [mrType, setMrType] = useState<number>(1);
   // 销售月份（单月选择，起止都用同一个值）
   const [mrStartMonth, setMrStartMonth] = useState<Dayjs | null>(dayjs().subtract(1, 'month'));
@@ -193,12 +194,12 @@ const ManagementReportTab: React.FC = () => {
     });
   }, [mrWalmartDetailList, walmartChannelFilter, walmartDocTypeFilter]);
 
-  // 京东自营 / 天猫超市：是否展示费用相关区域
-  const isFeeType = mrType === 4 || mrType === 5;
-  const feeTypeLabel = mrType === 5 ? '天猫超市' : '京东自营';
-  // U9 应收单相关类型（4-京东自营 9-天猫国际 10-亚马逊 12-线下U9）：展示上传按钮
+  // 京东自营 / 天猫超市 / 京东1号店：是否展示费用相关区域
+  const isFeeType = mrType === 4 || mrType === 5 || mrType === 13;
+  const feeTypeLabel = MR_TYPE_LABELS[mrType] || '京东自营';
+  // U9 应收单相关类型（4-京东自营 9-天猫国际 10-亚马逊 12-线下U9 13-京东1号店）：展示上传按钮
   // 上传接口已改为按「组织」上传，一次上传会自动拆成各渠道，所以这几个类型下都能进入同一个上传弹窗
-  const isU9Type = mrType === 4 || mrType === 9 || mrType === 10 || mrType === 12;
+  const isU9Type = mrType === 4 || mrType === 9 || mrType === 10 || mrType === 12 || mrType === 13;
 
   // 京东自营表格数据：
   // 与「京东自营9月份数据.xlsx」保持一致——费用子类不再单独占行，
@@ -315,7 +316,7 @@ const ManagementReportTab: React.FC = () => {
       fixed: 'left' as const,
     },
     {
-      title: '货号',
+      title: '商家编码',
       dataIndex: 'merchantCode',
       key: 'merchantCode',
       width: 140,
@@ -789,7 +790,7 @@ const ManagementReportTab: React.FC = () => {
     ...mrJdSaleColumns.slice(2),
   ];
 
-  // 管报数据查询 - 京东自营表格列（type=4）：销售列（含商家编码）+ 费用 4 组 × 4 列
+  // 管报数据查询 - 京东自营表格列（type=4 / 13）：销售列（含商家编码）+ 费用 4 组 × 4 列
   const mrJdColumns = [
     ...mrJdSaleColumns,
     // 费用 4 组：类别、未税金额、税率、价税合计
@@ -844,7 +845,7 @@ const ManagementReportTab: React.FC = () => {
       fixed: 'left' as const,
     },
     {
-      title: '货号',
+      title: '商家编码',
       dataIndex: 'merchantCode',
       key: 'merchantCode',
       width: 140,
@@ -1336,7 +1337,7 @@ const ManagementReportTab: React.FC = () => {
     },
   ];
 
-  // 京东自营 / 天猫超市费用明细（单独表格展示，避免费用列太靠右看不到）
+  // 京东自营 / 天猫超市 / 京东1号店费用明细（单独表格展示，避免费用列太靠右看不到）
   const jdFeeDetailColumns = [
     {
       title: '费用类别',
@@ -1459,7 +1460,8 @@ const ManagementReportTab: React.FC = () => {
     } else if (mrType === 3) {
       dataList = mrWalmartList;
       columns = mrWalmartColumns;
-    } else if (mrType === 4) {
+    } else if (mrType === 4 || mrType === 13) {
+      // 京东自营 / 京东1号店：jdList + feeList，费用按类别合并进销售行
       dataList = mrJdTableData;
       columns = mrJdColumns;
     } else if (mrType === 5) {
@@ -1599,6 +1601,7 @@ const ManagementReportTab: React.FC = () => {
                 { label: '亚马逊', value: 10 },
                 { label: '沃尔玛山姆', value: 11 },
                 { label: '线下(U9)', value: 12 },
+                { label: '京东1号店', value: 13 },
               ]}
             />
           </div>
@@ -1662,7 +1665,7 @@ const ManagementReportTab: React.FC = () => {
         </div>
       </div>
 
-      {/* 费用明细：单独展示 feeList（type=4/5），避免宽表里费用列太靠右看不到 */}
+      {/* 费用明细：单独展示 feeList（type=4/5/13），避免宽表里费用列太靠右看不到 */}
       {isFeeType && (
         <div style={{ marginBottom: 16 }}>
           <div style={{ fontWeight: 600, marginBottom: 8 }}>
@@ -1729,7 +1732,8 @@ const ManagementReportTab: React.FC = () => {
           }}
         />
       )}
-      {mrType === 4 && (
+      {/* 京东自营 / 京东1号店：同一套表格（jdList + feeList） */}
+      {(mrType === 4 || mrType === 13) && (
         <Table
           columns={mrJdColumns}
           dataSource={mrJdTableData}

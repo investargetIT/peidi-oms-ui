@@ -25,14 +25,15 @@ import ManagementReportApi, {
 
 const DEFAULT_U9_ORG: U9ReceivableOrg = '智创';
 const FEE_CATEGORIES = ['快递费', '推广费用', '平台费用', '公共费用分摊'];
-// 费用 / 管报数据类型统一用数字（4-京东自营 5-天猫超市）
+// 费用 / 管报数据类型统一用数字（4-京东自营 5-天猫超市 13-京东1号店）
 const FEE_TYPE_OPTIONS = [
   { label: '京东自营', value: 4 },
   { label: '天猫超市', value: 5 },
+  { label: '京东1号店', value: 13 },
 ];
 
 interface JdExtraActionsProps {
-  /** 当前管报数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 12-线下(U9) */
+  /** 当前管报数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 12-线下(U9) 13-京东1号店 */
   reportType: number;
   /** 主页面当前选择的销售月份，用于默认结算日期 / 上传归属月份 */
   month: Dayjs | null;
@@ -68,9 +69,14 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
   const keyRef = useRef(0);
   const nextKey = (prefix: string) => `${prefix}-${Date.now()}-${keyRef.current++}`;
 
-  // 4/9/10/12 → 上传 U9 应收单（按组织上传，自动拆渠道）；4/5 → 费用录入
-  const isU9Type = reportType === 4 || reportType === 9 || reportType === 10 || reportType === 12;
-  const isFeeType = reportType === 4 || reportType === 5;
+  // 4/9/10/12/13 → 上传 U9 应收单（按组织上传，自动拆渠道）；4/5/13 → 费用录入
+  const isU9Type =
+    reportType === 4 ||
+    reportType === 9 ||
+    reportType === 10 ||
+    reportType === 12 ||
+    reportType === 13;
+  const isFeeType = reportType === 4 || reportType === 5 || reportType === 13;
   // 12 线下(U9)：额外提供「业务员渠道表」上传（填充 salesman / channel）
   const isOfflineU9Type = reportType === 12;
 
@@ -664,8 +670,8 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
             <div style={{ fontSize: 12, lineHeight: 1.7 }}>
               1. 请上传 U9 应收单导出文件（ARBillHead，.xlsx / .xls）
               <br />
-              2. 按「核算组织」上传（智创 / 瑞驰），后端会自动拆成京东自营 / 天猫国际 / 亚马逊 /
-              线下 各渠道
+              2. 按「核算组织」上传（智创 / 瑞驰），后端会自动拆成京东自营 / 京东1号店 / 天猫国际 /
+              亚马逊 / 线下 各渠道
               <br />
               3. 每个渠道按「组织 + 渠道 + 月份」整月覆盖：同一组织重传同月份会覆盖，不影响另一组织
               <br />
@@ -774,7 +780,7 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
         </div>
       </Modal>
 
-      {/* 费用录入（京东自营 / 天猫超市共用） */}
+      {/* 费用录入（京东自营 / 天猫超市 / 京东1号店共用） */}
       <Modal
         title="费用录入"
         open={feeOpen}

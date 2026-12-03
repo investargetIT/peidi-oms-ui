@@ -48,6 +48,7 @@ export interface ManagementReportQueryReq {
   /**
    * 数据类型：1-线上 2-线下 3-沃尔玛 4-京东自营 5-天猫超市 6-天猫闪购
    * 7-招行内购 8-宁波银行 9-天猫国际 10-亚马逊 11-沃尔玛山姆 12-线下(U9 应收单)
+   * 13-京东1号店（返回 jdList + feeList，与 type=4 同结构）
    * 注：type=6 必须整月查询（startDate 为当月 1 号、endDate 为当月最后一天）；
    * type=9/10 复用 jdList（不返回 feeList），type=7/8 返回 zhaohangList / ningboList；
    * type=11 返回 walmartDetailList（明细表）+ walmartProfitList（利润表）；
@@ -437,7 +438,7 @@ export interface JdFeeSaveItem {
  */
 export interface JdFeeSaveReq {
   /**
-   * 数据类型：4-京东自营 5-天猫超市
+   * 数据类型：4-京东自营 5-天猫超市 13-京东1号店
    */
   type: number;
   /**
@@ -452,7 +453,7 @@ export interface JdFeeSaveReq {
 
 export interface JdFeeQueryReq {
   /**
-   * 数据类型：4-京东自营 5-天猫超市
+   * 数据类型：4-京东自营 5-天猫超市 13-京东1号店
    */
   type: number;
   dataDate: string;
@@ -463,7 +464,7 @@ export interface JdFeeQueryReq {
  */
 export interface JdFeeAddReq {
   /**
-   * 数据类型：4-京东自营 5-天猫超市
+   * 数据类型：4-京东自营 5-天猫超市 13-京东1号店
    */
   type: number;
   /**
@@ -707,7 +708,7 @@ export interface TmcsUploadReq {
 export interface ManagementReportQueryVo {
   feeList?: JdFeeVo[];
   /**
-   * 京东自营（type=4）/ 天猫国际（type=9）/ 亚马逊（type=10）共用
+   * 京东自营（type=4）/ 天猫国际（type=9）/ 亚马逊（type=10）/ 京东1号店（type=13）共用
    */
   jdList?: JdSalesCostVo[];
   offlineList?: SalesOutDetailsCostVo[];
