@@ -29,7 +29,7 @@ export const API_BASE_URLS: Record<ApiTarget, string> = {
   // 本地接口1
   local1: 'http://12.18.1.36:8085/oms',
   // 本地接口2
-  local2: 'http://10.162.250.167:9000/oms',
+  local2: 'http://10.162.250.19:8085/oms',
 };
 
 // v2：统一改回线上后更换 key，让此前保存的本地接口选择自动失效
