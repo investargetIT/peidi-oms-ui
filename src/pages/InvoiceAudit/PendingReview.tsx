@@ -121,7 +121,7 @@ export interface InvoiceAuditItem {
   totalTaxAmount: number;
 }
 
-const PendingReview: React.FC = () => {
+const PendingReview: React.FC<{ onlyOwnSalesman?: string }> = ({ onlyOwnSalesman }) => {
   // 数据请求中
   const [loading, setLoading] = useState(false);
   // 批量下载请求中
@@ -312,6 +312,14 @@ const PendingReview: React.FC = () => {
       searchType: 'equals',
       searchValue: '1&#&2',
     });
+    // 非白名单用户只看自己的：按业务员过滤
+    if (onlyOwnSalesman) {
+      searchParams.push({
+        searchName: 'salesman',
+        searchType: 'equals',
+        searchValue: `"${onlyOwnSalesman}"`,
+      });
+    }
     if (searchAppNoText) {
       searchParams.push({
         searchName: 'appNo',
@@ -362,6 +370,7 @@ const PendingReview: React.FC = () => {
     searchCustomerCodeText,
     searchAppUserText,
     searchOrganizationText,
+    onlyOwnSalesman,
   ]);
   // 分页获取开票审核
   const getInvoiceAppPage = async (params: PageParams) => {
@@ -576,6 +585,7 @@ const PendingReview: React.FC = () => {
               // 告诉卡片需要勾选状态
               checkedInvoice={selectedDataList.some((selectedItem) => selectedItem.id === item.id)}
               postInvoiceApp={postInvoiceApp}
+              canAudit={!onlyOwnSalesman}
             />
             <div style={{ marginBottom: 12 }}></div>
           </>

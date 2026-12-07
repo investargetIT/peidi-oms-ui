@@ -41,6 +41,8 @@ export default function access(
     canAdmin: currentUser && currentUser.access === 'admin',
     // 934791329在ddDeptIds就没权限，部门ID列表为空也没权限，开发环境下需要权限
     canInvoiceAudit: true, // 开放所有权限，在组件内部按钮做判断
+    // 开票申请页：登录用户都能进入，页面内部再按「白名单 / 近 12 个月有单据」判断是否展示内容
+    canInvoiceApply: !!currentUser,
     // canInvoiceAudit:
     //   process.env.NODE_ENV === 'development' ||
     //   (ddDeptIds.length > 0 && ddDeptIds[0] !== 934791329), // 销售综合部

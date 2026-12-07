@@ -29,6 +29,7 @@ import {
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import InvoiceModal from './Modal';
 import type { InvoiceModalRef } from './Modal';
+import InvoiceAccessGuard from '@/components/InvoiceAccessGuard';
 import InvoiceApi from '@/services/invoiceApi';
 import type { PageParams } from '@/services/invoiceApi';
 import { useDebounceSearch } from '@/hooks/useDebounce';
@@ -79,6 +80,8 @@ export interface DataType {
   batchNumber: string;
   /** 创建人 */
   createdBy: string;
+  /** 业务员 */
+  salesman: string | null;
   /** 来源单据号 */
   sourceDocument: string;
   /** 出货量(库存单位) */
@@ -125,6 +128,10 @@ const columns: TableColumnsType<DataType> = [
   {
     title: '客户编码',
     dataIndex: 'customerCode',
+  },
+  {
+    title: '业务员',
+    dataIndex: 'salesman',
   },
   {
     title: '料号',
@@ -194,7 +201,7 @@ const columns: TableColumnsType<DataType> = [
 
 const data: DataType[] = [];
 
-const Invoice: React.FC = () => {
+const InvoiceContent: React.FC<{ onlyOwnSalesman?: string }> = ({ onlyOwnSalesman }) => {
   const invoiceModalRef = useRef<InvoiceModalRef>(null);
 
   // 是否显示提示栏
@@ -259,6 +266,14 @@ const Invoice: React.FC = () => {
         searchValue: dateRange.map((item: dayjs.Dayjs) => item.format('YYYY-MM-DD')).join(','),
       },
     ];
+    // 非白名单用户只看自己的：按业务员过滤
+    if (onlyOwnSalesman) {
+      searchParams.push({
+        searchName: 'salesman',
+        searchType: 'equals',
+        searchValue: `"${onlyOwnSalesman}"`,
+      });
+    }
     if (searchDocumentNumberText) {
       searchParams.push({
         searchName: 'documentNumber',
@@ -422,6 +437,7 @@ const Invoice: React.FC = () => {
     searchOrganizationText,
     onlyUnaccounted,
     dateRange,
+    onlyOwnSalesman,
   ]);
 
   // 分页获取开票申请方法
@@ -507,6 +523,14 @@ const Invoice: React.FC = () => {
         searchValue: dateRange.map((item: dayjs.Dayjs) => item.format('YYYY-MM-DD')).join(','),
       },
     ];
+    // 非白名单用户导出也只看自己的
+    if (onlyOwnSalesman) {
+      temp.push({
+        searchName: 'salesman',
+        searchType: 'equals',
+        searchValue: `"${onlyOwnSalesman}"`,
+      });
+    }
 
     await exportInvoiceDataToExcel(JSON.stringify(temp));
   };
@@ -881,5 +905,12 @@ const Invoice: React.FC = () => {
     </PageContainer>
   );
 };
+
+const Invoice: React.FC = () => (
+  <InvoiceAccessGuard pageName="开票申请">
+    {(ownSalesman) => <InvoiceContent onlyOwnSalesman={ownSalesman} />}
+  </InvoiceAccessGuard>
+);
+
 
 export default Invoice;

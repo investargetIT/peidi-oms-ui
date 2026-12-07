@@ -7,7 +7,7 @@ import { InvoiceApi, type PageParams } from '@/services/invoiceApi';
 import { useDebounceSearch } from '@/hooks/useDebounce';
 import dayjs from 'dayjs';
 
-const HistoricalRecords: React.FC = () => {
+const HistoricalRecords: React.FC<{ onlyOwnSalesman?: string }> = ({ onlyOwnSalesman }) => {
   // 数据请求中
   const [loading, setLoading] = useState(false);
   // 数据列表
@@ -60,6 +60,14 @@ const HistoricalRecords: React.FC = () => {
       searchType: 'equals',
       searchValue: '3',
     });
+    // 非白名单用户只看自己的：按业务员过滤
+    if (onlyOwnSalesman) {
+      searchParams.push({
+        searchName: 'salesman',
+        searchType: 'equals',
+        searchValue: `"${onlyOwnSalesman}"`,
+      });
+    }
     if (searchAppNoText) {
       searchParams.push({
         searchName: 'appNo',
@@ -127,6 +135,7 @@ const HistoricalRecords: React.FC = () => {
     searchOrganizationText,
     pagination,
     dateRange,
+    onlyOwnSalesman,
   ]);
   // 分页获取开票审核
   const getInvoiceAppPage = async (params: PageParams) => {

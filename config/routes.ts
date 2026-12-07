@@ -82,14 +82,14 @@ export default [
     icon: 'fileText',
     path: '/invoice',
     component: './Invoice',
-    access: 'canGeneralPermissions',
+    access: 'canInvoiceApply',
   },
   {
     name: 'invoiceAudit',
     icon: 'fileText',
     path: '/invoiceAudit',
     component: './InvoiceAudit',
-    access: 'canGeneralPermissions',
+    access: 'canInvoiceApply',
   },
   {
     name: 'outboundPrint',
