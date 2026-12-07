@@ -1637,6 +1637,25 @@ export class ManagementReportApi {
     return resp as unknown as Blob;
   }
   /**
+   * 各渠道月账单 - 导出所有渠道店铺收入退款（后端直接生成 Excel 返回）
+   * GET /oms/finance/shop-income/download?billDate=yyyy-MM
+   * 入参：{ billDate: yyyy-MM }
+   * 返回：xlsx Blob（服务端汇总各渠道店铺收入/退款，Content-Disposition 带文件名）
+   */
+  static async downloadShopIncome(params: {
+    /** 账单日期，格式 yyyy-MM */
+    billDate: string;
+  }): Promise<Blob> {
+    const resp = await billRequest.get('/finance/shop-income/download', {
+      params,
+      responseType: 'blob',
+      showLoading: false,
+      // 服务端要汇总全部渠道该月账单，耗时较长，按导出超时放宽
+      timeout: EXPORT_TIMEOUT,
+    });
+    return resp as unknown as Blob;
+  }
+  /**
    * 账单配置列表（不分页）
    * GET /oms/finance/bill-config/list
    */
