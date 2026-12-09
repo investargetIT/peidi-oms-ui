@@ -92,6 +92,13 @@ export default [
     access: 'canInvoiceApply',
   },
   {
+    name: 'invoicePdf',
+    icon: 'filePdf',
+    path: '/invoicePdf',
+    component: './InvoicePdf',
+    access: 'canInvoiceApply',
+  },
+  {
     name: 'outboundPrint',
     icon: 'printerOutlined',
     path: '/outboundPrint',

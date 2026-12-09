@@ -18,16 +18,14 @@ export default function access(
     .filter((id) => id !== undefined && id !== null && id !== '')
     .map((id) => String(id));
   const isUser = (...ids: string[]) => ids.some((id) => userIds.includes(id));
-  // 尝试从ddUserInfo中获取部门ID列表
-  const ddDeptIds = ddUserInfo?.dept_id_list || [];
   // 尝试从parentByUser中获取部门ID列表
   const parentDeptIds = parentByUser?.parent_list?.[0]?.parent_dept_id_list || [];
   // console.log('parentDeptIds', parentDeptIds);
 
-  // 完整财务权限
-  const canFinance =
-    parentDeptIds.includes(939900386) ||
-    parentDeptIds.includes(981619927) ||
+  // 财务部(981619927) / 信息部(939900386)
+  const isFinanceDept = parentDeptIds.includes(939900386) || parentDeptIds.includes(981619927);
+  // 财务/信息部指定人员（parentByUser 缺失或部门数据不全时兜底）
+  const isFinanceStaff =
     isUser('1848656573381541890') || // 方云
     isUser('1926449443739598860') || // 徐滨梅
     isUser('1926449443739598859') || // 庄严
@@ -37,12 +35,17 @@ export default function access(
     isUser('1926449443739601651') || // 毛若羽
     isUser('1926449443739601710'); // 黄贞媚
 
+  // 完整财务权限
+  const canFinance = isFinanceDept || isFinanceStaff;
+
   return {
     canAdmin: currentUser && currentUser.access === 'admin',
     // 934791329在ddDeptIds就没权限，部门ID列表为空也没权限，开发环境下需要权限
     canInvoiceAudit: true, // 开放所有权限，在组件内部按钮做判断
     // 开票申请页：登录用户都能进入，页面内部再按「白名单 / 近 12 个月有单据」判断是否展示内容
     canInvoiceApply: !!currentUser,
+    // 电子发票 - 发票管理（上传 / 删除 / 指定业务员）：财务部 + 信息部
+    canInvoicePdfManage: isFinanceDept || isFinanceStaff,
     // canInvoiceAudit:
     //   process.env.NODE_ENV === 'development' ||
     //   (ddDeptIds.length > 0 && ddDeptIds[0] !== 934791329), // 销售综合部
