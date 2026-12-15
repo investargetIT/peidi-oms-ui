@@ -48,6 +48,10 @@ const columns: TableColumnsType<DataType> = [
     dataIndex: 'customerCode',
   },
   {
+    title: '业务员',
+    dataIndex: 'salesman',
+  },
+  {
     title: '料号',
     dataIndex: 'materialCode',
   },
@@ -129,6 +133,8 @@ interface InvoiceAuditCardProps {
   checkedInvoice?: boolean;
   // 修改开票状态方法
   postInvoiceApp?: (data: any[], status: number) => void;
+  // 是否允许审核（通过/驳回），false 时只读；默认 true
+  canAudit?: boolean;
 }
 
 //#region 权限逻辑
@@ -146,6 +152,7 @@ const InvoiceAuditCard: React.FC<InvoiceAuditCardProps> = ({
   onCheckboxChange,
   checkedInvoice,
   postInvoiceApp,
+  canAudit = true,
 }) => {
   // 审核通过
   const handleOk = () => {
@@ -316,7 +323,12 @@ const InvoiceAuditCard: React.FC<InvoiceAuditCardProps> = ({
       {/* 操作按钮 */}
       <Flex justify="flex-end" align="center" style={{ marginTop: 24 }}>
         {(type === 'success' || type === 'info') && (
-          <Button icon={<DownloadOutlined />} onClick={() => handleDownload()}>
+          <Button
+            type="primary"
+            className="excel-export-btn"
+            icon={<DownloadOutlined />}
+            onClick={() => handleDownload()}
+          >
             下载开票模板
           </Button>
         )}
@@ -327,7 +339,7 @@ const InvoiceAuditCard: React.FC<InvoiceAuditCardProps> = ({
               icon={<CloseCircleOutlined />}
               style={{ marginRight: 12 }}
               onClick={() => handleCancel()}
-              disabled={!canInvoiceAudit}
+              disabled={!canInvoiceAudit || !canAudit}
             >
               驳回
             </Button>
@@ -335,7 +347,7 @@ const InvoiceAuditCard: React.FC<InvoiceAuditCardProps> = ({
               icon={<CheckCircleOutlined />}
               type="primary"
               onClick={() => handleOk()}
-              disabled={!canInvoiceAudit}
+              disabled={!canInvoiceAudit || !canAudit}
             >
               通过
             </Button>

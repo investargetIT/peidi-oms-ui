@@ -61,6 +61,7 @@ export default [
     icon: 'creditCard',
     path: '/finance',
     component: './Finance',
+    access: 'canFinance',
   },
   {
     name: 'customerInfo',
@@ -81,13 +82,40 @@ export default [
     icon: 'fileText',
     path: '/invoice',
     component: './Invoice',
-    access: 'canGeneralPermissions',
+    access: 'canInvoiceApply',
   },
   {
     name: 'invoiceAudit',
     icon: 'fileText',
     path: '/invoiceAudit',
     component: './InvoiceAudit',
+    access: 'canInvoiceApply',
+  },
+  {
+    name: 'invoicePdf',
+    icon: 'filePdf',
+    path: '/invoicePdf',
+    component: './InvoicePdf',
+    access: 'canInvoiceApply',
+  },
+  {
+    name: 'outboundPrint',
+    icon: 'printerOutlined',
+    path: '/outboundPrint',
+    component: './OutboundPrint',
+    access: 'canOutboundPrint',
+  },
+  {
+    name: 'salesmanAccounting',
+    icon: 'checkCircleOutlined',
+    path: '/salesmanAccounting',
+    component: './SalesmanAccounting',
+  },
+  {
+    name: 'report',
+    icon: 'PayCircleOutlined',
+    path: '/report',
+    component: './Report',
     access: 'canGeneralPermissions',
   },
   // {
@@ -128,7 +156,7 @@ export default [
   // },
   {
     path: '/',
-    redirect: '/finance',
+    redirect: '/salesmanAccounting',
   },
   {
     path: '*',

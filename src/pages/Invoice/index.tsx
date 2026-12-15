@@ -11,6 +11,7 @@ import { PageContainer } from '@ant-design/pro-components';
 import {
   Button,
   Card,
+  Checkbox,
   Col,
   DatePicker,
   Flex,
@@ -28,6 +29,7 @@ import {
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import InvoiceModal from './Modal';
 import type { InvoiceModalRef } from './Modal';
+import InvoiceAccessGuard from '@/components/InvoiceAccessGuard';
 import InvoiceApi from '@/services/invoiceApi';
 import type { PageParams } from '@/services/invoiceApi';
 import { useDebounceSearch } from '@/hooks/useDebounce';
@@ -78,6 +80,8 @@ export interface DataType {
   batchNumber: string;
   /** 创建人 */
   createdBy: string;
+  /** 业务员 */
+  salesman: string | null;
   /** 来源单据号 */
   sourceDocument: string;
   /** 出货量(库存单位) */
@@ -124,6 +128,10 @@ const columns: TableColumnsType<DataType> = [
   {
     title: '客户编码',
     dataIndex: 'customerCode',
+  },
+  {
+    title: '业务员',
+    dataIndex: 'salesman',
   },
   {
     title: '料号',
@@ -193,7 +201,7 @@ const columns: TableColumnsType<DataType> = [
 
 const data: DataType[] = [];
 
-const Invoice: React.FC = () => {
+const InvoiceContent: React.FC<{ onlyOwnSalesman?: string }> = ({ onlyOwnSalesman }) => {
   const invoiceModalRef = useRef<InvoiceModalRef>(null);
 
   // 是否显示提示栏
@@ -243,6 +251,8 @@ const Invoice: React.FC = () => {
     useDebounceSearch('');
   const [searchOrganizationText, showSearchOrganizationText, handleSearchOrganizationText] =
     useDebounceSearch('');
+  // 是否仅显示累计立账数量为 0 的数据
+  const [onlyUnaccounted, setOnlyUnaccounted] = useState(false);
   // const [type, setType] = useState('全部类型');
   // const [custom, setCustom] = useState('全部客户');
 
@@ -256,6 +266,14 @@ const Invoice: React.FC = () => {
         searchValue: dateRange.map((item: dayjs.Dayjs) => item.format('YYYY-MM-DD')).join(','),
       },
     ];
+    // 非白名单用户只看自己的：按业务员过滤
+    if (onlyOwnSalesman) {
+      searchParams.push({
+        searchName: 'salesman',
+        searchType: 'equals',
+        searchValue: `"${onlyOwnSalesman}"`,
+      });
+    }
     if (searchDocumentNumberText) {
       searchParams.push({
         searchName: 'documentNumber',
@@ -303,6 +321,13 @@ const Invoice: React.FC = () => {
         searchName: 'organizationName',
         searchType: 'like',
         searchValue: `${searchOrganizationText}`,
+      });
+    }
+    if (onlyUnaccounted) {
+      searchParams.push({
+        searchName: 'accountedQty',
+        searchType: 'equals',
+        searchValue: 0,
       });
     }
     return JSON.stringify(searchParams);
@@ -410,7 +435,9 @@ const Invoice: React.FC = () => {
     // searchMaterialNameText,
     searchSourceDocumentText,
     searchOrganizationText,
+    onlyUnaccounted,
     dateRange,
+    onlyOwnSalesman,
   ]);
 
   // 分页获取开票申请方法
@@ -496,6 +523,14 @@ const Invoice: React.FC = () => {
         searchValue: dateRange.map((item: dayjs.Dayjs) => item.format('YYYY-MM-DD')).join(','),
       },
     ];
+    // 非白名单用户导出也只看自己的
+    if (onlyOwnSalesman) {
+      temp.push({
+        searchName: 'salesman',
+        searchType: 'equals',
+        searchValue: `"${onlyOwnSalesman}"`,
+      });
+    }
 
     await exportInvoiceDataToExcel(JSON.stringify(temp));
   };
@@ -709,7 +744,7 @@ const Invoice: React.FC = () => {
           value={showSearchMaterialCodeText}
           placeholder="搜索料号(精准匹配)..."
           prefix={<SearchOutlined style={{ color: '#737373' }} />}
-          style={{ marginRight: 16 }}
+          // style={{ marginRight: 16 }}
           onChange={(e) => handleSearchMaterialCodeText(e.target.value)}
           allowClear
         />
@@ -734,6 +769,14 @@ const Invoice: React.FC = () => {
           onChange={(e) => handleSearchOrganizationText(e.target.value)}
           allowClear
         />
+        <div style={{ display: 'flex', alignItems: 'center' }}>
+          <Checkbox
+            checked={onlyUnaccounted}
+            onChange={(e) => setOnlyUnaccounted(e.target.checked)}
+          >
+            仅显示累计立账数量为0
+          </Checkbox>
+        </div>
         {/* <Select
           defaultValue="全部类型"
           style={{ width: 150, marginRight: 16 }}
@@ -823,8 +866,8 @@ const Invoice: React.FC = () => {
         <Space size={24}>
           <Button
             type="primary"
+            className="excel-export-btn"
             icon={<DownloadOutlined />}
-            style={{ background: '#217346', borderColor: '#217346' }}
             onClick={handleExportAllData}
           >
             导出未开票数据
@@ -862,5 +905,12 @@ const Invoice: React.FC = () => {
     </PageContainer>
   );
 };
+
+const Invoice: React.FC = () => (
+  <InvoiceAccessGuard pageName="开票申请">
+    {(ownSalesman) => <InvoiceContent onlyOwnSalesman={ownSalesman} />}
+  </InvoiceAccessGuard>
+);
+
 
 export default Invoice;

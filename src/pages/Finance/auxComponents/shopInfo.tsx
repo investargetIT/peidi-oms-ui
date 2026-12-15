@@ -1,16 +1,38 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import FinanceApi from '@/services/financeApi';
-import { Button, Form, FormInstance, Input, message, Modal, Radio, Table } from 'antd';
+import { Button, Form, FormInstance, Input, message, Modal, Radio, Select, Table } from 'antd';
+import ExcelJS from 'exceljs';
+import { saveAs } from 'file-saver';
+import dayjs from 'dayjs';
 
 export interface ShopInfoModalRef {
   handleShopInfoAdd: () => void;
+  handleShopInfoExport: () => void;
 }
+
+// 店铺信息导出列（对齐表格主要业务字段）
+const EXPORT_COLUMNS: { title: string; dataIndex: string }[] = [
+  { title: 'ID', dataIndex: 'id' },
+  { title: '店铺名称', dataIndex: 'shopName' },
+  { title: '旺店通店铺名称', dataIndex: 'wdtName' },
+  { title: '别名', dataIndex: 'otherName' },
+  { title: '渠道', dataIndex: 'channel' },
+  { title: '平台', dataIndex: 'platform' },
+  { title: '组织', dataIndex: 'org' },
+  { title: '成本取值组织', dataIndex: 'unitCostOrg' },
+  { title: '团队', dataIndex: 'team' },
+  { title: '负责人', dataIndex: 'salesman' },
+  { title: '是否参与汇总', dataIndex: 'needSummary' },
+  { title: '是否仅退款', dataIndex: 'needRefund' },
+];
 
 const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
   const [dataSource, setDataSource] = useState<any[]>([]);
   const [isShopInfoModalOpen, setIsShopInfoModalOpen] = useState(false);
   const shopInfoFormRef = useRef<FormInstance<any>>(null);
   const [shopInfoModalTitle, setShopInfoModalTitle] = useState('新增店铺');
+  // 成本取值组织枚举（来自 financeUnitCostApi.getGroupList）
+  const [unitCostOrgOptions, setUnitCostOrgOptions] = useState<{ value: string; label: string }[]>([]);
 
   //#region 请求相关
   const fetchShopPage = () => {
@@ -78,11 +100,79 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
       }
     }
   };
+  // 店铺信息导出（导出当前全量店铺列表为 Excel）
+  const handleShopInfoExport = async () => {
+    if (!dataSource.length) {
+      message.warning('暂无店铺信息可导出');
+      return;
+    }
+    try {
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = 'peidi-oms-ui';
+      workbook.created = new Date();
+      const sheet = workbook.addWorksheet('店铺信息');
+
+      // 表头
+      sheet.addRow(EXPORT_COLUMNS.map((c) => c.title));
+      sheet.getRow(1).eachCell((cell) => {
+        cell.font = { bold: true };
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      });
+
+      // 数据
+      dataSource.forEach((record) => {
+        sheet.addRow(
+          EXPORT_COLUMNS.map((c) => {
+            const v = record[c.dataIndex];
+            // 是否参与汇总 / 是否仅退款：1→是 0→否
+            if (c.dataIndex === 'needSummary' || c.dataIndex === 'needRefund') {
+              return v === 1 || v === '1' ? '是' : v === 0 || v === '0' ? '否' : v ?? '';
+            }
+            return v ?? '';
+          }),
+        );
+      });
+
+      // 列宽
+      sheet.columns = EXPORT_COLUMNS.map((c, idx) => ({
+        width: Math.max(12, c.title.length * 2 + 4),
+        key: String(idx),
+      }));
+
+      const buffer = await workbook.xlsx.writeBuffer();
+      saveAs(
+        new Blob([buffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }),
+        `店铺信息_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`,
+      );
+      message.success(`导出成功：共 ${dataSource.length} 条`);
+    } catch (error) {
+      console.error('导出店铺信息失败:', error);
+      message.error('导出失败，请稍后重试');
+    }
+  };
   //#endregion
 
   useEffect(() => {
     fetchShopPage();
+    fetchUnitCostOrgOptions();
   }, []);
+
+  // 获取成本取值组织枚举
+  const fetchUnitCostOrgOptions = async () => {
+    try {
+      const res = await FinanceApi.getUnitCostOrgList();
+      if (res.code === 200 && Array.isArray(res.data)) {
+        setUnitCostOrgOptions(
+          res.data.map((item) => ({ value: item, label: item })),
+        );
+      }
+    } catch (error) {
+      message.error('获取成本取值组织失败: ' + error);
+      console.error('Failed to fetch unit cost org list:', error);
+    }
+  };
 
   // 自动生成店铺名称筛选选项
   const shopNameFilters = React.useMemo(() => {
@@ -111,6 +201,48 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
     }));
   }, [dataSource]);
 
+  // 自动生成平台筛选选项
+  const platformFilters = React.useMemo(() => {
+    if (!dataSource.length) return [];
+
+    const uniquePlatforms = Array.from(
+      new Set(dataSource.filter((item) => item.platform).map((item) => item.platform)),
+    );
+
+    return uniquePlatforms.map((platform) => ({
+      text: platform,
+      value: platform,
+    }));
+  }, [dataSource]);
+
+  // 自动生成旺店通店铺名称筛选选项
+  const wdtNameFilters = React.useMemo(() => {
+    if (!dataSource.length) return [];
+
+    const uniqueWdtNames = Array.from(
+      new Set(dataSource.filter((item) => item.wdtName).map((item) => item.wdtName)),
+    );
+
+    return uniqueWdtNames.map((name) => ({
+      text: name,
+      value: name,
+    }));
+  }, [dataSource]);
+
+  // 自动生成组织筛选选项
+  const orgFilters = React.useMemo(() => {
+    if (!dataSource.length) return [];
+
+    const uniqueOrgs = Array.from(
+      new Set(dataSource.filter((item) => item.org).map((item) => item.org)),
+    );
+
+    return uniqueOrgs.map((org) => ({
+      text: org,
+      value: org,
+    }));
+  }, [dataSource]);
+
   const columns: any = [
     {
       title: 'ID',
@@ -130,6 +262,15 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
       title: '旺店通店铺名称',
       dataIndex: 'wdtName',
       key: 'wdtName',
+      filters: wdtNameFilters,
+      onFilter: (value: string, record: { wdtName: string | string[] }) =>
+        record.wdtName === value,
+      filterSearch: true,
+    },
+    {
+      title: '别名',
+      dataIndex: 'otherName',
+      key: 'otherName',
     },
     {
       title: '渠道',
@@ -143,11 +284,27 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
       title: '平台',
       dataIndex: 'platform',
       key: 'platform',
+      filters: platformFilters,
+      onFilter: (value: string, record: { platform: string | string[] }) =>
+        record.platform === value,
+      filterSearch: true,
     },
     {
       title: '组织',
       dataIndex: 'org',
       key: 'org',
+      filters: orgFilters,
+      onFilter: (value: string, record: { org: string | string[] }) => record.org === value,
+      filterSearch: true,
+    },
+    {
+      title: '成本取值组织',
+      dataIndex: 'unitCostOrg',
+      key: 'unitCostOrg',
+      filters: unitCostOrgOptions.map((o) => ({ text: o.label, value: o.value })),
+      onFilter: (value: string, record: { unitCostOrg: string | string[] }) =>
+        record.unitCostOrg === value,
+      filterSearch: true,
     },
     {
       title: '团队',
@@ -239,6 +396,7 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
       title: '操作',
       dataIndex: 'operation',
       key: 'operation',
+      fixed: 'right',
       render: (value: number, record: any) => (
         <>
           <Button type="link" size="small" onClick={() => handleShopInfoEdit(record)}>
@@ -249,8 +407,14 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
     },
   ];
 
+  // 表头不换行：列较多，避免表头文字折行（配合表格横向滚动）
+  columns.forEach((col: any) => {
+    col.onHeaderCell = () => ({ style: { whiteSpace: 'nowrap' } });
+  });
+
   useImperativeHandle(ref, () => ({
     handleShopInfoAdd,
+    handleShopInfoExport,
     fetchShopPage,
   }));
 
@@ -262,6 +426,7 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
         columns={columns}
         pagination={false}
         rowKey="id"
+        scroll={{ x: 'max-content' }}
       />
 
       <Modal
@@ -302,18 +467,34 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
             <Input />
           </Form.Item>
           <Form.Item<any>
+            label="别名"
+            name="otherName"
+          >
+            <Input placeholder="请输入别名" />
+          </Form.Item>
+          <Form.Item<any>
             label="渠道"
             name="channel"
-            rules={[{ required: true, message: '请输入渠道' }]}
+            rules={[{ required: true, message: '请选择渠道' }]}
           >
-            <Input />
+            <Select
+              placeholder="请选择渠道"
+              showSearch
+              allowClear
+              options={channelFilters.map((f) => ({ value: f.value, label: f.text }))}
+            />
           </Form.Item>
           <Form.Item<any>
             label="平台"
             name="platform"
-            rules={[{ required: true, message: '请输入平台' }]}
+            rules={[{ required: true, message: '请选择平台' }]}
           >
-            <Input />
+            <Select
+              placeholder="请选择平台"
+              showSearch
+              allowClear
+              options={platformFilters.map((f) => ({ value: f.value, label: f.text }))}
+            />
           </Form.Item>
           <Form.Item<any>
             label="组织"
@@ -321,6 +502,18 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
             rules={[{ required: true, message: '请输入组织' }]}
           >
             <Input />
+          </Form.Item>
+          <Form.Item<any>
+            label="成本取值组织"
+            name="unitCostOrg"
+            rules={[{ required: true, message: '请选择成本取值组织' }]}
+          >
+            <Select
+              placeholder="请选择成本取值组织"
+              showSearch
+              allowClear
+              options={unitCostOrgOptions}
+            />
           </Form.Item>
           <Form.Item<any>
             label="负责人"

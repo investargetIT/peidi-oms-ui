@@ -12,6 +12,7 @@ import {
   Divider,
   Flex,
   message,
+  notification,
   Progress,
   Radio,
   Row,
@@ -31,9 +32,12 @@ import {
   handleAntdTableData,
   handleCompressBlobs,
   exportObaDataTemplateExcel,
+  type ObaRedRowInfo,
 } from '@/pages/FinanceUtils/utils/excel';
 import dayjs from 'dayjs';
 import { financeObaPage } from '@/services/ant-design-pro/api';
+import { getFinanceBaseUrl } from '@/services/financeApi';
+import { getAuthToken } from '@/utils/auth';
 
 const { Dragger } = Upload;
 
@@ -69,7 +73,7 @@ const UploadComponent: React.FC<{
     showUploadList: false,
     // maxCount: 1,
     headers: {
-      Authorization: localStorage.getItem('token') || '',
+      Authorization: getAuthToken() || '',
     },
     action,
     data: { org, userName: username },
@@ -157,8 +161,8 @@ const ReprocessForShop = () => {
   useEffect(() => {
     const fetchExecuteStatus = async () => {
       try {
-        const response = await axios.get(`${process.env.BASE_URL}/finance/oba/upload`, {
-          headers: { Authorization: localStorage.getItem('token') },
+        const response = await axios.get(`${getFinanceBaseUrl()}/finance/oba/upload`, {
+          headers: { Authorization: getAuthToken() },
         });
         const { executeFileNames, uploadFileNames, executeStatus, uploadStatus } =
           response.data.data;
@@ -178,8 +182,8 @@ const ReprocessForShop = () => {
   // 上传成功后调用的函数
   const handleUploadSuccess = async () => {
     try {
-      const response = await axios.get(`${process.env.BASE_URL}/finance/oba/upload`, {
-        headers: { Authorization: localStorage.getItem('token') },
+      const response = await axios.get(`${getFinanceBaseUrl()}/finance/oba/upload`, {
+        headers: { Authorization: getAuthToken() },
       });
       const { executeFileNames, uploadFileNames, executeStatus, uploadStatus } = response.data.data;
       setUploadFileNames(uploadFileNames);
@@ -218,14 +222,23 @@ const ReprocessForShop = () => {
         org: '宠珍',
         fileList: [],
       },
+      {
+        org: '瑞驰派特',
+        fileList: [],
+      },
     ];
     // 遍历源数据，将数据填充到模板中
+    // 未识别组织的文件（用于提示用户）
+    const unrecognizedFiles: any[] = [];
     sourceData.forEach((item: any) => {
       // 先按&切割
       const userName = item.split('&')[0];
       const url = item;
       // url里包含dataTemplate里的哪个org，就将数据填充到那个org的fileList中
-      const orgPattern = (org: string) => new RegExp(`[-_]${org}[-_]`);
+      // 修复：原来正则 `[-_]${org}[-_]` 要求组织名后面必须是 - 或 _，
+      // 导致类似 `2026.07.22-U9订单-Amazon美国4-智创.xlsx` 这种以 -${org}.xlsx 结尾的文件无法被归类
+      // 这里把结尾规则放宽为：- / _ / . / 字符串结尾 之一
+      const orgPattern = (org: string) => new RegExp(`[-_]${org}(?:[-_.]|$)`);
       let targetOrg: any = dataTemplate.find((item) => orgPattern(item.org).test(url));
       // console.log('targetOrg', targetOrg);
 
@@ -240,8 +253,17 @@ const ReprocessForShop = () => {
           // 如果目标组织的fileList中已存在该用户，就将该url添加到该用户的urllist中
           targetOrg.fileList.find((item2: any) => item2.userName === userName)?.urllist.push(url);
         }
+      } else {
+        // 未匹配到任何组织，记录下来
+        unrecognizedFiles.push({ userName, url });
       }
     });
+    if (unrecognizedFiles.length > 0) {
+      console.warn(
+        '[Finance] 以下文件未匹配到任何组织，请检查文件名是否包含组织名（如：智创/哈宠/旺妙/宠珍/瑞驰派特）：',
+        unrecognizedFiles,
+      );
+    }
     console.log('dataTemplate', dataTemplate);
     // 处理后的文件列表
     setProcessedFileList(dataTemplate);
@@ -276,9 +298,9 @@ const ReprocessForShop = () => {
               <a
                 onClick={(e) => e.stopPropagation()}
                 style={{ fontSize: 12, marginLeft: 5 }}
-                href={`${process.env.BASE_URL}/finance/download?objectName=${
+                href={`${getFinanceBaseUrl()}/finance/download?objectName=${
                   url.split('&')[1]
-                }&authorization=${localStorage.getItem('token')}`}
+                }&authorization=${getAuthToken()}`}
               >
                 下载
               </a>
@@ -310,6 +332,42 @@ const ReprocessForShop = () => {
   //#endregion
 
   //#region 导出文件逻辑
+  // 税组合为空（红行）提示窗：页面右侧弹出，最多列出前 8 行，其余折叠为数量提示
+  const showRedRowsNotification = (redRows: ObaRedRowInfo[]) => {
+    const MAX_SHOW = 8;
+    const shown = redRows.slice(0, MAX_SHOW);
+    const restCount = redRows.length - shown.length;
+
+    notification.warning({
+      key: 'oba-red-rows', // 同 key 覆盖，避免多次导出堆叠
+      placement: 'topRight',
+      message: `导出完成，有 ${redRows.length} 行「税组合」为空已标红`,
+      duration: 0, // 不自动关闭，由用户确认
+      description: (
+        <div style={{ maxHeight: 320, overflowY: 'auto', fontSize: 12, lineHeight: 1.8 }}>
+          {shown.map((row, idx) => (
+            <div key={`${row.fileName}-${row.excelRowNumber}-${idx}`}>
+              <span style={{ color: '#CF1322' }}>{row.fileName}.xlsx</span>
+              {' 第 '}
+              {row.excelRowNumber}
+              {' 行'}
+              {row.shopName || row.shopId ? ` · ${row.shopName || row.shopId}` : ''}
+              {row.u9No ? ` · 料品 ${row.u9No}` : ''}
+              {row.invoiceNum !== null && row.invoiceNum !== undefined
+                ? ` · 数量 ${row.invoiceNum}`
+                : ''}
+            </div>
+          ))}
+          {restCount > 0 && (
+            <div style={{ color: '#8c8c8c', marginTop: 4 }}>
+              …… 另有 {restCount} 行，详见导出文件
+            </div>
+          )}
+        </div>
+      ),
+    });
+  };
+
   const fetchListPage = async (isBeginYear?: boolean) => {
     try {
       setExcelLoading(true);
@@ -356,6 +414,8 @@ const ReprocessForShop = () => {
 
             // 用来存需要压缩的文件的blob, 默认放一个模板Excel文件进去
             const blobLists = [];
+            // 收集所有税组合为空（导出后标红）的行，导出完成后在页面右侧提示
+            const redRows: ObaRedRowInfo[] = [];
             //放一份模板文件在最前面
             blobLists.push(await exportObaDataTemplateExcel(org));
 
@@ -367,6 +427,10 @@ const ReprocessForShop = () => {
                 `${org}-${dayjs().format('YYYY-MM')}`,
                 isBeginYear,
               );
+              // 收集红行信息
+              if (blobData.redRows?.length) {
+                redRows.push(...blobData.redRows);
+              }
               // 调用exportObaDataTemplateExcel 导出OBA数据模板Excel文件
               //   blobLists.push(await exportObaDataTemplateExcel(org));
               blobLists.push(blobData);
@@ -378,10 +442,16 @@ const ReprocessForShop = () => {
             // });
 
             console.log('blobLists', blobLists);
+            console.log('税组合为空的红行', redRows);
 
             // 压缩blobLists 并导出
             await handleCompressBlobs(blobLists, `OBA数据-${dayjs().format('YYYY-MM')}`);
             setExcelLoading(false);
+
+            // 存在红行时，在页面右侧弹出提示窗
+            if (redRows.length > 0) {
+              showRedRowsNotification(redRows);
+            }
           } catch (error) {
             console.log(error);
             message.error('导出失败');
@@ -416,6 +486,7 @@ const ReprocessForShop = () => {
             <Radio.Button value="智创">智创</Radio.Button>
             <Radio.Button value="哈宠">哈宠</Radio.Button>
             <Radio.Button value="宠珍">宠珍</Radio.Button>
+            <Radio.Button value="瑞驰派特">瑞驰派特</Radio.Button>
           </Radio.Group>
         </Col>
       </Row>
@@ -441,6 +512,7 @@ const ReprocessForShop = () => {
                     <Button
                       disabled={selectedFiles.length === 0}
                       type="primary"
+                      className="excel-export-btn"
                       htmlType="submit"
                       icon={<DownloadOutlined />}
                       onClick={() => fetchListPage(true)}
@@ -456,6 +528,7 @@ const ReprocessForShop = () => {
                 <Button
                   disabled={selectedFiles.length === 0}
                   type="primary"
+                  className="excel-export-btn"
                   htmlType="submit"
                   icon={<DownloadOutlined />}
                   onClick={() => fetchListPage(false)}
@@ -488,7 +561,7 @@ const ReprocessForShop = () => {
               username={initialState?.currentUser?.name || ''}
               org={org}
               title={`销售单_${org}`}
-              action={`${process.env.BASE_URL}/finance/oba/upload`}
+              action={`${getFinanceBaseUrl()}/finance/oba/upload`}
               fileList={dyFileList}
               setFileList={setDYFileList}
               percent={dyPercent}

@@ -1,10 +1,12 @@
 // @ts-ignore
 /* eslint-disable */
 import { request } from '@umijs/max';
+import { getFinanceBaseUrl } from '@/services/financeApi';
+import { getAuthToken } from '@/utils/auth';
 
 /** 获取当前的用户 GET /api/currentUser */
 export async function currentUser(options?: { [key: string]: any }) {
-  const token = localStorage.getItem('token');
+  const token = getAuthToken();
   return request<{
     data: API.CurrentUser;
   }>(process.env.USER_AUTH_BASE_URL + '/user/user-check?token=' + token, {
@@ -176,12 +178,13 @@ export async function salesOutDetailsRepeatPage(params: API.PageParams) {
 /** 分页获取oba模板数据 GET /finance/oba/page **/
 export async function financeObaPage(params: { month: string, pageNo: number, pageSize: number, path:string }) {
   const { month, pageNo, pageSize, path } = params;
-  return await request(`/finance/oba/page?month=${month}&pageNo=${pageNo}&pageSize=${pageSize}&path=${path}`);
+  // 用绝对地址，跟随 getFinanceBaseUrl() 一起切换本地/生产
+  return await request(`${getFinanceBaseUrl()}/finance/oba/page?month=${month}&pageNo=${pageNo}&pageSize=${pageSize}&path=${path}`);
 }
 
 /** 修改oba模板 POST /finance/oba/update */
 export async function financeObaUpdate(options?: { [key: string]: any }) {
-   return await request(`/finance/oba/update`, {
+   return await request(`${getFinanceBaseUrl()}/finance/oba/update`, {
     method: 'POST',
     data:{
       ...(options || {}),

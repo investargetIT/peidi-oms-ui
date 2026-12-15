@@ -17,6 +17,8 @@ import {
 } from 'antd';
 import { PageContainer } from '@ant-design/pro-components';
 import axios from 'axios';
+import { getFinanceBaseUrl } from '@/services/financeApi';
+import { getAuthToken } from '@/utils/auth';
 import Reprocess from './reprocess';
 import ReprocessForShop from './reprocessForShop';
 import AuxiliaryOperation from './auxiliaryOperation';
@@ -53,9 +55,53 @@ const UploadComponent: React.FC<{
     showUploadList: false,
     maxCount: 1,
     headers: {
-      Authorization: localStorage.getItem('token'),
+      Authorization: getAuthToken() || '',
     },
     action,
+    customRequest(options) {
+      const { file, onProgress, onSuccess, onError } = options;
+
+      // 确保 file 是 File 类型
+      const originalFile = file as File;
+
+      // 为文件名添加时间戳
+      const timestamp = dayjs().format('YYYYMMDDHHmm');
+      const name = originalFile.name;
+      const lastDotIndex = name.lastIndexOf('.');
+      const fileNameWithoutExt = lastDotIndex !== -1 ? name.substring(0, lastDotIndex) : name;
+      const fileExt = lastDotIndex !== -1 ? name.substring(lastDotIndex) : '';
+
+      // 创建新的 File 对象，带有时间戳
+      const newFileName = `${fileNameWithoutExt}_${timestamp}${fileExt}`;
+      const newFile = new File([originalFile], newFileName, { type: originalFile.type });
+
+      // 创建 FormData 并上传文件
+      const formData = new FormData();
+      formData.append('file', newFile);
+
+      axios
+        .post(action, formData, {
+          headers: {
+            Authorization: getAuthToken() || '',
+          },
+          onUploadProgress: (evt) => {
+            if (evt.total && onProgress) {
+              const percent = Math.floor((evt.loaded / evt.total) * 100);
+              onProgress({ percent }, originalFile as any);
+            }
+          },
+        })
+        .then((response) => {
+          if (response.data.success) {
+            onSuccess?.(response.data, originalFile as any);
+          } else {
+            onError?.(new Error(response.data.msg || '上传失败'), originalFile as any);
+          }
+        })
+        .catch((error) => {
+          onError?.(error, originalFile as any);
+        });
+    },
     onChange(info) {
       const { status, response } = info.file;
       if (status === 'uploading') {
@@ -72,6 +118,15 @@ const UploadComponent: React.FC<{
           message.error(`${info.file.name} 上传失败  ${response.msg}`);
           setPercent(0); // 上传失败时重置进度
         }
+      } else if (status === 'error') {
+        setIsUploading(false);
+        setPercent(0);
+        const errorMsg =
+          info.file.error?.response?.data?.msg ||
+          info.file.error?.response?.data?.message ||
+          info.file.error?.message ||
+          '服务器内部错误(500)，请稍后重试';
+        message.error(`${info.file.name} 上传失败: ${errorMsg}`);
       }
 
       // 更新文件列表
@@ -105,6 +160,7 @@ const UploadComponent: React.FC<{
 const App: React.FC = () => {
   // 对话框控制
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+  const [confirmLoading, setConfirmLoading] = useState(false);
   // 表单实例
   const [form] = Form.useForm();
 
@@ -148,8 +204,8 @@ const App: React.FC = () => {
 
   const fetchExecuteStatus = async () => {
     try {
-      const response = await axios.get(`${process.env.BASE_URL}/finance/date/execute`, {
-        headers: { Authorization: localStorage.getItem('token') },
+      const response = await axios.get(`${getFinanceBaseUrl()}/finance/date/execute`, {
+        headers: { Authorization: getAuthToken() },
       });
       const { executeFileNames, uploadFileNames, executeStatus, uploadStatus } = response.data.data;
       setUploadFileNames(uploadFileNames);
@@ -180,8 +236,8 @@ const App: React.FC = () => {
   // 上传成功后调用的函数
   const handleUploadSuccess = async () => {
     try {
-      const response = await axios.get(`${process.env.BASE_URL}/finance/date/execute`, {
-        headers: { Authorization: localStorage.getItem('token') },
+      const response = await axios.get(`${getFinanceBaseUrl()}/finance/date/execute`, {
+        headers: { Authorization: getAuthToken() },
       });
       const { uploadFileNames, executeStatus } = response.data.data;
       setUploadFileNames(uploadFileNames);
@@ -205,19 +261,21 @@ const App: React.FC = () => {
       const endDate = values.dateRange[1].format('YYYY-MM-DD');
 
       // 点击后立即设置为处理中状态，触发轮询
+      setConfirmLoading(true);
       setIsProcessing(true);
 
       // return;
       await axios.post(
-        `${process.env.BASE_URL}/finance/date/execute`,
+        `${getFinanceBaseUrl()}/finance/date/execute`,
         { startDate, endDate },
         {
-          headers: { Authorization: localStorage.getItem('token') },
+          headers: { Authorization: getAuthToken() },
         },
       );
 
       message.success('财务数据处理成功');
       setIsModalOpen(false);
+      setConfirmLoading(false);
       form.resetFields();
       // 长链接返回后清除处理中状态，并刷新状态
       setIsProcessing(false);
@@ -226,6 +284,7 @@ const App: React.FC = () => {
       console.error('Failed to execute finance processing:', error);
       message.error('处理失败');
       // 如果出错也清除处理中状态，并刷新状态
+      setConfirmLoading(false);
       setIsProcessing(false);
       await fetchExecuteStatus();
     }
@@ -253,11 +312,7 @@ const App: React.FC = () => {
                     uploadFileNames.map((fileName, index) => (
                       <li key={index}>
                         <a
-                          href={`${
-                            process.env.BASE_URL
-                          }/finance/download?objectName=${fileName}&authorization=${localStorage.getItem(
-                            'token',
-                          )}`}
+                          href={`${getFinanceBaseUrl()}/finance/download?objectName=${fileName}&authorization=${getAuthToken()}`}
                         >
                           {fileName} - 点击下载
                         </a>
@@ -283,11 +338,7 @@ const App: React.FC = () => {
                     executeFileNames.map((fileName, index) => (
                       <li key={index}>
                         <a
-                          href={`${
-                            process.env.BASE_URL
-                          }/finance/download?objectName=${fileName}&authorization=${localStorage.getItem(
-                            'token',
-                          )}`}
+                          href={`${getFinanceBaseUrl()}/finance/download?objectName=${fileName}&authorization=${getAuthToken()}`}
                         >
                           {fileName} - 点击下载
                         </a>
@@ -304,7 +355,7 @@ const App: React.FC = () => {
             <Col span={12}>
               <UploadComponent
                 title="财务手工调整的发票"
-                action={`${process.env.BASE_URL}/finance/upload/invoiceManual`}
+                action={`${getFinanceBaseUrl()}/finance/upload/invoiceManual`}
                 fileList={manualFileList}
                 setFileList={setManualFileList}
                 percent={manualPercent}
@@ -317,7 +368,7 @@ const App: React.FC = () => {
             <Col span={12}>
               <UploadComponent
                 title="阿里发票"
-                action={`${process.env.BASE_URL}/finance/upload/invoice`}
+                action={`${getFinanceBaseUrl()}/finance/upload/invoice`}
                 fileList={aliFileList}
                 setFileList={setAliFileList}
                 percent={aliPercent}
@@ -332,7 +383,7 @@ const App: React.FC = () => {
             <Col span={12}>
               <UploadComponent
                 title="抖音仅退款"
-                action={`${process.env.BASE_URL}/finance/upload/douyinRefund`}
+                action={`${getFinanceBaseUrl()}/finance/upload/douyinRefund`}
                 fileList={dyFileList}
                 setFileList={setDYFileList}
                 percent={dyPercent}
@@ -345,7 +396,7 @@ const App: React.FC = () => {
             <Col span={12}>
               <UploadComponent
                 title="拼多多仅退款"
-                action={`${process.env.BASE_URL}/finance/upload/pddrefund`}
+                action={`${getFinanceBaseUrl()}/finance/upload/pddrefund`}
                 fileList={pddFileList}
                 setFileList={setPddFileList}
                 percent={pddPercent}
@@ -360,7 +411,7 @@ const App: React.FC = () => {
             <Col span={12}>
               <UploadComponent
                 title="京东仅退款"
-                action={`${process.env.BASE_URL}/finance/upload/jdRefund`}
+                action={`${getFinanceBaseUrl()}/finance/upload/jdRefund`}
                 fileList={jdFileList}
                 setFileList={setJdFileList}
                 percent={jdPercent}
@@ -373,7 +424,7 @@ const App: React.FC = () => {
             <Col span={12}>
               <UploadComponent
                 title="天猫仅退款"
-                action={`${process.env.BASE_URL}/finance/upload/tmallRefund`}
+                action={`${getFinanceBaseUrl()}/finance/upload/tmallRefund`}
                 fileList={tmFileList}
                 setFileList={setTmFileList}
                 percent={tmPercent}
@@ -410,6 +461,7 @@ const App: React.FC = () => {
         onCancel={handleModalCancel}
         width={500}
         centered
+        confirmLoading={confirmLoading}
       >
         <Form
           form={form}

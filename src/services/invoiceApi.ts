@@ -1,5 +1,17 @@
 import { createRequest, ResponseData } from './axiosRequest';
 
+// ==================== 本地/生产环境切换 ====================
+// 创建发票服务的axios实例
+// 生产环境使用
+const invoiceRequest = createRequest(`${process.env.BASE_URL}/invoice`, {
+  timeout: 1000 * 60 * 5, // 发票服务可以设置更长的超时时间
+});
+// 测试环境使用
+// const invoiceRequest = createRequest(`http://12.18.1.12:8085/oms/invoice`, {
+//   timeout: 15000, // 发票服务可以设置更长的超时时间
+// });
+// ==================== 切换代码结束 ====================
+
 export interface PageResponse<T> {
   data: {
     records: T[];
@@ -24,24 +36,17 @@ export interface InvoiceCustomer {
   customerName: string;
   tax: string;
   type: string;
+  validationStatus?: number;
+  validationMessage?: string | null;
 }
 
 export interface InvoiceTaxNo {
   id: number;
   goodsName: string;
   taxNo: string;
-  taxRate: string;
+  taxRate: string | null;
   u9No: string;
 }
-
-// 创建发票服务的axios实例
-const invoiceRequest = createRequest(`${process.env.BASE_URL}/invoice`, {
-  timeout: 1000 * 60 * 5, // 发票服务可以设置更长的超时时间
-});
-// 测试环境使用
-// const invoiceRequest = createRequest(`http://12.18.1.12:8085/oms/invoice`, {
-//   timeout: 15000, // 发票服务可以设置更长的超时时间
-// });
 
 // 简洁的财务开票API类
 export class InvoiceApi {
@@ -70,6 +75,13 @@ export class InvoiceApi {
    */
   static async postInvoiceCustomerDelete(data: number[]): Promise<ResponseData<any>> {
     return invoiceRequest.post('/customer/delete', data);
+  }
+
+  /**
+   * 修改客户信息
+   */
+  static async postInvoiceCustomerUpdate(data: InvoiceCustomer & { id: number }): Promise<ResponseData<any>> {
+    return invoiceRequest.post('/customer/update', data);
   }
 
   /**

@@ -2,6 +2,7 @@ import { history, request } from '@umijs/max';
 import React, { useEffect, useState } from 'react';
 import { initDingH5RemoteDebug } from "dingtalk-h5-remote-debug";
 import * as dd from 'dingtalk-jsapi';
+import { writeAuthToken } from '@/utils/auth';
 
 const DDLoginFree: React.FC = () => {
 
@@ -9,6 +10,14 @@ const DDLoginFree: React.FC = () => {
 
   useEffect(() => {
     console.log('mounted');
+    // 兜底：URL 未携带本次打开时间戳 _t 时，补一次带时间戳的重定向。
+    // 使每次打开微应用都是新 URL，绕过 webview 对入口 HTML 的缓存（发版后无需手动刷新）。
+    const _url = new URL(window.location.href);
+    if (!_url.searchParams.get('_t')) {
+      _url.searchParams.set('_t', String(Date.now()));
+      window.location.replace(_url.toString());
+      return;
+    }
     if (dd.env.platform === 'notInDingTalk') {
       setErrMsg('请在钉钉客户端打开');
       return;
@@ -62,7 +71,7 @@ const DDLoginFree: React.FC = () => {
         }).then(res => {
           if (res) {
             if (res.success) {
-              localStorage.setItem('token', res.data);
+              writeAuthToken(res.data);
               // 登录成功，跳转到指定页面
               const urlParams = new URL(window.location.href).searchParams;
               window.location.href = urlParams.get('redirect') || '/';
