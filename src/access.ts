@@ -33,7 +33,8 @@ export default function access(
     isUser('1926449443739601515') || // 黄文豪
     isUser('1874730426438299649') || // 付阳
     isUser('1926449443739601651') || // 毛若羽
-    isUser('1926449443739601710'); // 黄贞媚
+    isUser('1926449443739601710') || // 黄贞媚
+    isUser('1874000106999033858'); // 翁文妍
 
   // 完整财务权限
   const canFinance = isFinanceDept || isFinanceStaff;
