@@ -1,4 +1,8 @@
 import React, { useMemo, useState } from 'react';
+import {
+  resolveCustomFeeClassification,
+  useCustomFeeMappingVersion,
+} from '../common/customFeeMapping';
 import { Tooltip, Collapse, Modal, Table, message } from 'antd';
 import dayjs from 'dayjs';
 import ChannelExtendCostApi, {
@@ -27,6 +31,7 @@ import {
   FORCED_SHOW_DESCS,
   isJdOperationFeeFromJd2,
   jdCategorySourceOf,
+  sortJdCategoryRows,
 } from './jdCategoryConfig';
 
 /**
@@ -401,6 +406,9 @@ const JdExtendCostPanel: React.FC = () => {
     return maxLen * 12 + 40;
   }, []);
 
+  // 自定义映射变化时触发重算（避免新增/修改映射后仍然使用旧分类）
+  const customMappingVersion = useCustomFeeMappingVersion();
+
   // 费用分类统计数据行 + 分类合并(rowSpan)元信息（映射排序见模块级 SORTED_JD1_CATEGORY_MAPPING）
   const jd1CategoryTable = useMemo(() => {
     // 1) 先按固定映射拼出所有候选行（含金额）；source/sumDescs 逻辑同前
@@ -433,10 +441,13 @@ const JdExtendCostPanel: React.FC = () => {
     ]);
     const unmappedDescs = jd1BusinessDescList.filter((desc) => !mappedDescs.has(desc));
     unmappedDescs.forEach((desc, i) => {
-      const catKey = `${''}-${''}`;
+      const custom = resolveCustomFeeClassification('京东', '', '', desc);
+      const customMajor = custom ? custom.firstLevel : '';
+      const customCategory = custom ? custom.secondLevel : '';
+      const catKey = `${customMajor}-${customCategory}`;
       candidateRows.push({
-        major: '',
-        category: '',
+        major: customMajor,
+        category: customCategory,
         desc,
         originIndex: -1,
         key: `${catKey}-extra-${i}`,
@@ -450,12 +461,14 @@ const JdExtendCostPanel: React.FC = () => {
       (r) => r.amount !== undefined || FORCED_SHOW_DESCS.includes(r.desc),
     );
 
-    // 3) 按过滤后的最终顺序重算 rowSpan 合并元信息（keyIndex 对齐最终下标，渲染比对才成立）
+    // 3) 按 分类/管报名称 重排，保证自定义映射归入固定分组后同组行连续（rowSpan 合并依赖连续）
+    //    再按过滤后的最终顺序重算 rowSpan 合并元信息（keyIndex 对齐最终下标，渲染比对才成立）
+    const sortedRows = sortJdCategoryRows(filteredRows);
     const majorCount: Record<string, number> = {};
     const categoryCount: Record<string, number> = {};
     const majorFirstIndex: Record<string, number> = {};
     const categoryFirstIndex: Record<string, number> = {};
-    const rows = filteredRows.map((r, index) => {
+    const rows = sortedRows.map((r, index) => {
       const majorKey = r.major;
       const catKey = `${r.major}-${r.category}`;
       if (majorFirstIndex[majorKey] === undefined) majorFirstIndex[majorKey] = index;
@@ -467,7 +480,7 @@ const JdExtendCostPanel: React.FC = () => {
 
     return { rows, majorCount, categoryCount, majorFirstIndex, categoryFirstIndex };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jd1SummaryRow, jd1BusinessDescList, pivotedJd2Data, currentShopId]);
+  }, [jd1SummaryRow, jd1BusinessDescList, pivotedJd2Data, currentShopId, customMappingVersion]);
 
   const jdBalanceSummary = useMemo(() => {
     // 取 jd2 透视后那 1 行（pivotedJd2Data[0]），从中拿 5 个扣减项的金额

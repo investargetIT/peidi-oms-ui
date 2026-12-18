@@ -194,8 +194,8 @@ const ManagementReportTab: React.FC = () => {
     });
   }, [mrWalmartDetailList, walmartChannelFilter, walmartDocTypeFilter]);
 
-  // 京东自营 / 天猫超市 / 京东1号店：是否展示费用相关区域
-  const isFeeType = mrType === 4 || mrType === 5 || mrType === 13;
+  // 京东自营 / 天猫超市 / 天猫国际 / 亚马逊 / 京东1号店：是否展示费用相关区域
+  const isFeeType = mrType === 4 || mrType === 5 || mrType === 9 || mrType === 10 || mrType === 13;
   const feeTypeLabel = MR_TYPE_LABELS[mrType] || '京东自营';
   // U9 应收单相关类型（4-京东自营 9-天猫国际 10-亚马逊 12-线下U9 13-京东1号店）：展示上传按钮
   // 上传接口已改为按「组织」上传，一次上传会自动拆成各渠道，所以这几个类型下都能进入同一个上传弹窗
@@ -1337,7 +1337,7 @@ const ManagementReportTab: React.FC = () => {
     },
   ];
 
-  // 京东自营 / 天猫超市 / 京东1号店费用明细（单独表格展示，避免费用列太靠右看不到）
+  // 京东自营 / 天猫超市 / 天猫国际 / 亚马逊 / 京东1号店费用明细（单独表格展示，避免费用列太靠右看不到）
   const jdFeeDetailColumns = [
     {
       title: '费用类别',
@@ -1460,8 +1460,8 @@ const ManagementReportTab: React.FC = () => {
     } else if (mrType === 3) {
       dataList = mrWalmartList;
       columns = mrWalmartColumns;
-    } else if (mrType === 4 || mrType === 13) {
-      // 京东自营 / 京东1号店：jdList + feeList，费用按类别合并进销售行
+    } else if (mrType === 4 || mrType === 9 || mrType === 10 || mrType === 13) {
+      // 京东自营 / 天猫国际 / 亚马逊 / 京东1号店：jdList + feeList，费用按类别合并进销售行
       dataList = mrJdTableData;
       columns = mrJdColumns;
     } else if (mrType === 5) {
@@ -1476,14 +1476,6 @@ const ManagementReportTab: React.FC = () => {
     } else if (mrType === 8) {
       dataList = mrNingboList;
       columns = mrJdBaseColumns;
-    } else if (mrType === 9) {
-      // 天猫国际：列与京东自营一致（含商家编码），接口不返回费用，导出时不带费用列
-      dataList = mrJdList;
-      columns = mrJdSaleColumns;
-    } else if (mrType === 10) {
-      // 亚马逊：同天猫国际
-      dataList = mrJdList;
-      columns = mrJdSaleColumns;
     } else if (mrType === 12) {
       // 线下（U9 应收单）：导出当月全量（不套用页面上的组织筛选），列带核算组织 / 业务员 / 渠道 / 商家编码
       dataList = mrOfflineU9Full;
@@ -1665,7 +1657,7 @@ const ManagementReportTab: React.FC = () => {
         </div>
       </div>
 
-      {/* 费用明细：单独展示 feeList（type=4/5/13），避免宽表里费用列太靠右看不到 */}
+      {/* 费用明细：单独展示 feeList（type=4/5/9/10/13），避免宽表里费用列太靠右看不到 */}
       {isFeeType && (
         <div style={{ marginBottom: 16 }}>
           <div style={{ fontWeight: 600, marginBottom: 8 }}>
@@ -1732,8 +1724,8 @@ const ManagementReportTab: React.FC = () => {
           }}
         />
       )}
-      {/* 京东自营 / 京东1号店：同一套表格（jdList + feeList） */}
-      {(mrType === 4 || mrType === 13) && (
+      {/* 京东自营 / 天猫国际 / 亚马逊 / 京东1号店：同一套表格（jdList + feeList） */}
+      {(mrType === 4 || mrType === 9 || mrType === 10 || mrType === 13) && (
         <Table
           columns={mrJdColumns}
           dataSource={mrJdTableData}
@@ -1798,24 +1790,6 @@ const ManagementReportTab: React.FC = () => {
           }}
         />
       )}
-      {/* 天猫国际 / 亚马逊：复用京东自营表格（jdList），接口不返回 feeList，不展示费用列 */}
-      {(mrType === 9 || mrType === 10) && (
-        <Table
-          columns={mrJdSaleColumns}
-          dataSource={mrJdTableData}
-          rowKey={(record) => record.__key}
-          loading={mrLoading}
-          size="small"
-          scroll={{ x: 2200 }}
-          pagination={{
-            showSizeChanger: true,
-            showQuickJumper: true,
-            pageSizeOptions: [10, 20, 50, 100],
-            showTotal: (total) => `共 ${total} 条记录`,
-          }}
-        />
-      )}
-
       {/* 线下（type=12，U9 应收单）：智创 + 瑞驰合在一张表，字段同京东系，可按核算组织筛选 */}
       {mrType === 12 && (
         <div>

@@ -1,3 +1,4 @@
+import { resolveCustomFeeClassification } from '../common/customFeeMapping';
 import type { FinanceXhsCostStatItemVo } from '@/services/channelExtendCostApi';
 
 /**
@@ -32,6 +33,8 @@ export interface XhsDetailRow {
   category: string;
   /** 管报名称（计佣基数 → 其他（净收入）） */
   name: string;
+  /** 原始业务描述（接口 name，用于自定义映射回填/税率匹配） */
+  businessDesc?: string;
   income: number;
   expense: number;
 }
@@ -115,20 +118,28 @@ export function buildXhsStat(args: {
   // —— 明细行：把接口返回项映射为「分类 / 管报名称 / 收入 / 支出」 ——
   const byCat: Record<string, XhsDetailRow[]> = {};
   xhsStatData.forEach((it) => {
-    const cat = getXhsCategory(it.name);
+    const rawCat = getXhsCategory(it.name);
     const v = typeof it.value === 'number' ? it.value : 0;
     // 展示名：计佣基数 →「其他（净收入）」，其余沿用接口返回 name
-    const displayName = it.name === '计佣基数' ? '其他（净收入）' : it.name || '-';
+    const rawName = it.name === '计佣基数' ? '其他（净收入）' : it.name || '-';
+    const custom = resolveCustomFeeClassification('小红书', rawCat, rawName, it.name);
+    const cat = custom ? custom.firstLevel : rawCat;
+    const displayName = custom ? custom.secondLevel : rawName;
     const row: XhsDetailRow = {
       category: cat,
       name: displayName,
+      businessDesc: it.name || '',
       income: it.type === '收入' ? v : 0,
       expense: it.type === '支出' ? v : 0,
     };
     (byCat[cat] = byCat[cat] || []).push(row);
   });
   const rows: XhsDetailRow[] = [];
-  XHS_CATEGORY_ORDER.forEach((cat) => {
+  const orderedCats = [...XHS_CATEGORY_ORDER];
+  Object.keys(byCat).forEach((cat) => {
+    if (!orderedCats.includes(cat)) orderedCats.push(cat);
+  });
+  orderedCats.forEach((cat) => {
     (byCat[cat] || []).forEach((r) => rows.push(r));
   });
   // 分类列合并计数 / 首行下标

@@ -1,3 +1,5 @@
+import { resolveCustomFeeClassification } from '../common/customFeeMapping';
+
 /**
  * 抖音费用明细「分类 / 管报名称」映射（依据业务提供的三张抖音统计费用 Excel 硬编码）
  *
@@ -33,9 +35,18 @@ const DY_BIZ_DESC_MAP: Record<string, DyBizDescMeta> = {
 /** 未配置映射时的兜底归类 */
 const DY_BIZ_DESC_FALLBACK: DyBizDescMeta = { category: '其他', mgmtName: '其他' };
 
-/** 取行业维度元信息（未映射兜底 其他/其他） */
+/** 取行业维度元信息（未映射兜底 其他/其他；可命中用户维护的自定义业务映射） */
 export function dyBizDescOf(name?: string): DyBizDescMeta {
-  return (name && DY_BIZ_DESC_MAP[name]) || DY_BIZ_DESC_FALLBACK;
+  const preset = name ? DY_BIZ_DESC_MAP[name] : undefined;
+  if (preset) return preset;
+  const custom = resolveCustomFeeClassification(
+    '抖音',
+    DY_BIZ_DESC_FALLBACK.category,
+    DY_BIZ_DESC_FALLBACK.mgmtName,
+    name,
+  );
+  if (custom) return { category: custom.firstLevel, mgmtName: custom.secondLevel };
+  return DY_BIZ_DESC_FALLBACK;
 }
 
 /** 映射扁平行（计算逻辑说明中的映射表格数据源，与 DY_BIZ_DESC_MAP 同源派生，保证一致） */
@@ -84,9 +95,19 @@ const DY_COLUMN_META_MAP: Record<string, DyColumnMeta> = {
   站外推广费: { feeType: '推广费用', mgmtName: '站外推广费' },
 };
 
-/** 取列维度元信息（未映射兜底为空字符串，即不显示组头） */
+/** 取列维度元信息（未映射兜底为空字符串，即不显示组头；可命中自定义业务映射） */
 export function dyColumnMetaOf(name: string): DyColumnMeta {
-  return DY_COLUMN_META_MAP[name] || { feeType: '', mgmtName: '' };
+  const preset = DY_COLUMN_META_MAP[name];
+  if (preset) {
+    const custom = resolveCustomFeeClassification('抖音', preset.feeType, preset.mgmtName, name);
+    return custom
+      ? { feeType: custom.firstLevel, mgmtName: custom.secondLevel }
+      : preset;
+  }
+  const custom = resolveCustomFeeClassification('抖音', '', '', name);
+  return custom
+    ? { feeType: custom.firstLevel, mgmtName: custom.secondLevel }
+    : { feeType: '', mgmtName: '' };
 }
 
 /** 行维度「分类」的固定排序（与支付宝费用统计口径一致）：推广费用 → 平台费用 → 其他 */

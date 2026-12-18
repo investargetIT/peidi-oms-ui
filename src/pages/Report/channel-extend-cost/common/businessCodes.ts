@@ -92,3 +92,36 @@ export const getFeeMajorCategory = (categoryName: string): string => {
  * 一级大类展示顺序
  */
 export const feeMajorCategoryOrder: string[] = feeMajorCategories.map((m) => m.name);
+
+/**
+ * 拼多多业务描述特殊分类（后端解析时已对指定店铺的「转账-广告账户」按备注改写业务描述）
+ *  - 货款转账到推广账户(自动充值) → 其他 / 其他
+ *  - 货款充值评价有礼金（自动）     → 推广费用 / 好评有礼
+ */
+const PDD_BUSINESS_DESC_FEE_CATEGORY: Record<
+  string,
+  { feeMajorCategory: string; feeCategory: string }
+> = {
+  '转账-广告账户（货款转账到推广账户(自动充值)）': {
+    feeMajorCategory: '其他',
+    feeCategory: '其他',
+  },
+  '转账-广告账户（货款充值评价有礼金（自动））': {
+    feeMajorCategory: '推广费用',
+    feeCategory: '好评有礼',
+  },
+};
+
+/**
+ * 按拼多多业务描述取特殊分类；未命中返回 null（交给默认业务编码映射/自定义映射处理）
+ */
+export const getPddFeeClassificationByDesc = (
+  channel: string | null | undefined,
+  businessDesc: string | null | undefined,
+): { feeMajorCategory: string; feeCategory: string } | null => {
+  const c = String(channel ?? '').trim();
+  if (c !== '拼多多' && c !== 'pdd') return null;
+  const desc = String(businessDesc ?? '').trim();
+  if (!desc) return null;
+  return PDD_BUSINESS_DESC_FEE_CATEGORY[desc] || null;
+};

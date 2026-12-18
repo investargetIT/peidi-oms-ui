@@ -25,10 +25,12 @@ import ManagementReportApi, {
 
 const DEFAULT_U9_ORG: U9ReceivableOrg = '智创';
 const FEE_CATEGORIES = ['快递费', '推广费用', '平台费用', '公共费用分摊'];
-// 费用 / 管报数据类型统一用数字（4-京东自营 5-天猫超市 13-京东1号店）
+// 费用 / 管报数据类型统一用数字（4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 13-京东1号店）
 const FEE_TYPE_OPTIONS = [
   { label: '京东自营', value: 4 },
   { label: '天猫超市', value: 5 },
+  { label: '天猫国际', value: 9 },
+  { label: '亚马逊', value: 10 },
   { label: '京东1号店', value: 13 },
 ];
 
@@ -69,14 +71,19 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
   const keyRef = useRef(0);
   const nextKey = (prefix: string) => `${prefix}-${Date.now()}-${keyRef.current++}`;
 
-  // 4/9/10/12/13 → 上传 U9 应收单（按组织上传，自动拆渠道）；4/5/13 → 费用录入
+  // 4/9/10/12/13 → 上传 U9 应收单（按组织上传，自动拆渠道）；4/5/9/10/13 → 费用录入
   const isU9Type =
     reportType === 4 ||
     reportType === 9 ||
     reportType === 10 ||
     reportType === 12 ||
     reportType === 13;
-  const isFeeType = reportType === 4 || reportType === 5 || reportType === 13;
+  const isFeeType =
+    reportType === 4 ||
+    reportType === 5 ||
+    reportType === 9 ||
+    reportType === 10 ||
+    reportType === 13;
   // 12 线下(U9)：额外提供「业务员渠道表」上传（填充 salesman / channel）
   const isOfflineU9Type = reportType === 12;
 
@@ -387,11 +394,11 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
           })),
         );
       } else {
-        message.error(res.msg || '查询京东自营费用失败');
+        message.error(res.msg || '查询费用失败');
       }
     } catch (error) {
-      console.error('查询京东自营费用失败:', error);
-      message.error('查询京东自营费用失败');
+      console.error('查询费用失败:', error);
+      message.error('查询费用失败');
     } finally {
       setFeeLoading(false);
     }
@@ -469,7 +476,7 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
       render: (value: string, record) => (
         <Input
           value={value}
-          placeholder="如 TC运费 / 京准通"
+          placeholder="如 TC运费 / 京准通 / FBA配送费 / 销售佣金"
           onChange={(e) => updateFeeItem(record.key, { name: e.target.value })}
         />
       ),
@@ -780,7 +787,7 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
         </div>
       </Modal>
 
-      {/* 费用录入（京东自营 / 天猫超市 / 京东1号店共用） */}
+      {/* 费用录入（京东自营 / 天猫超市 / 天猫国际 / 亚马逊 / 京东1号店共用） */}
       <Modal
         title="费用录入"
         open={feeOpen}

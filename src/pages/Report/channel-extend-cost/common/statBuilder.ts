@@ -5,8 +5,10 @@ import {
   feeCategoryOrder,
   getFeeMajorCategory,
   feeMajorCategoryOrder,
+  getPddFeeClassificationByDesc,
 } from './businessCodes';
 import { groupPromotionRows, splitStatData, type PromotionFeeGroup } from './promotionFee';
+import { resolveCustomFeeClassification } from './customFeeMapping';
 
 /**
  * 渠道推广费用 - 站内外推广费统计 通用计算工具
@@ -126,15 +128,32 @@ export function buildStatResult(args: BuildStatResultArgs): StatResult {
   const { detailData, promotionRows } = splitStatData(statData);
   const promotionGroups = groupPromotionRows(promotionRows);
 
+  // 分类解析：拼多多特殊业务描述优先；否则用原业务编码映射；分类/管报名称为「其他」或「空」时按业务描述匹配自定义映射
+  const classificationOf = (it: FinanceCostCategoryStatVo) => {
+    const special = getPddFeeClassificationByDesc(channel, it.businessDesc);
+    if (special) return special;
+    const rawCat = getFeeCategory(it.businessCode);
+    const rawMajor = getFeeMajorCategory(rawCat);
+    const custom = resolveCustomFeeClassification(channel, rawMajor, rawCat, it.businessDesc);
+    if (custom) {
+      return { feeMajorCategory: custom.firstLevel, feeCategory: custom.secondLevel };
+    }
+    return { feeMajorCategory: rawMajor, feeCategory: rawCat };
+  };
+  const orderOf = (list: string[], value: string, fallback: number) => {
+    const idx = list.indexOf(value);
+    return idx === -1 ? fallback : idx;
+  };
+
   // === 1. 排序 ===
   const sorted = [...detailData].sort((a, b) => {
-    const ca = getFeeCategory(a.businessCode);
-    const cb = getFeeCategory(b.businessCode);
-    const ma = feeMajorCategoryOrder.indexOf(getFeeMajorCategory(ca));
-    const mb = feeMajorCategoryOrder.indexOf(getFeeMajorCategory(cb));
+    const ca = classificationOf(a).feeCategory;
+    const cb = classificationOf(b).feeCategory;
+    const ma = orderOf(feeMajorCategoryOrder, classificationOf(a).feeMajorCategory, feeMajorCategoryOrder.length);
+    const mb = orderOf(feeMajorCategoryOrder, classificationOf(b).feeMajorCategory, feeMajorCategoryOrder.length);
     if (ma !== mb) return ma - mb;
-    const ia = feeCategoryOrder.indexOf(ca);
-    const ib = feeCategoryOrder.indexOf(cb);
+    const ia = orderOf(feeCategoryOrder, ca, feeCategoryOrder.length);
+    const ib = orderOf(feeCategoryOrder, cb, feeCategoryOrder.length);
     if (ia !== ib) return ia - ib;
     return (a.businessCode || '').localeCompare(b.businessCode || '');
   });
@@ -203,8 +222,9 @@ export function buildStatResult(args: BuildStatResultArgs): StatResult {
   const categoryExpenseSum: Record<string, number> = {};
 
   sorted.forEach((it, idx) => {
-    const cat = getFeeCategory(it.businessCode);
-    const major = getFeeMajorCategory(cat);
+    const resolved = classificationOf(it);
+    const cat = resolved.feeCategory;
+    const major = resolved.feeMajorCategory;
     majorCount[major] = (majorCount[major] || 0) + 1;
     if (majorFirstIndex[major] === undefined) majorFirstIndex[major] = idx;
     categoryCount[cat] = (categoryCount[cat] || 0) + 1;
@@ -214,9 +234,10 @@ export function buildStatResult(args: BuildStatResultArgs): StatResult {
   });
 
   const detail: DetailRow[] = sorted.map((it) => {
-    const cat = getFeeCategory(it.businessCode);
+    const resolved = classificationOf(it);
+    const cat = resolved.feeCategory;
     return {
-      feeMajorCategory: getFeeMajorCategory(cat),
+      feeMajorCategory: resolved.feeMajorCategory,
       feeCategory: cat,
       incomeSum: categoryIncomeSum[cat] || 0,
       expenseSum: categoryExpenseSum[cat] || 0,

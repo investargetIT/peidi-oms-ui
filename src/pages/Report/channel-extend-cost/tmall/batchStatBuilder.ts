@@ -2,6 +2,7 @@ import type {
   FinanceZfbCostStatVo,
   FinanceZfbCostStatDetailItemVo,
 } from '@/services/channelExtendCostApi';
+import { resolveCustomFeeClassification } from '../common/customFeeMapping';
 
 /**
  * 天猫 - 批量导出统计计算
@@ -122,6 +123,8 @@ export interface TmallDetailRow {
   feeTypeSpan: number;
   /** 分类 rowSpan（>1 表示该行起始并向下合并 n 格；0 = 已被合并） */
   categorySpan: number;
+  /** 原始业务描述（备注原样，用于自定义映射回填/税率匹配） */
+  businessDesc?: string;
 }
 
 /** 天猫账单明细汇总「总计行」（分类已归一，与弹窗汇总行一致） */
@@ -158,46 +161,66 @@ export interface TmallBatchStatResult {
  *  5. rowSpan：费用分类整组合并；分类仅在同一费用分类分组内连续相等才合并。
  * 与 TmallExtendCostBase.tsx 的 statDetailRows / statFeeTypeSpan / statCategoryRowSpan 完全同口径。
  */
+export function resolveTmallRowMeta(row: FinanceZfbCostStatDetailItemVo): {
+  feeType: string;
+  category: string;
+  businessDesc: string;
+} {
+  const rawDesc = row.category || '';
+  const rawFeeType = TMALL_FEE_TYPE_MAP[rawDesc] ?? '空';
+  const rawCategory = remarkToCategory(rawDesc) || '-';
+  const custom =
+    resolveCustomFeeClassification('天猫', rawFeeType, rawCategory, rawDesc) ||
+    (rawCategory !== rawDesc
+      ? resolveCustomFeeClassification('天猫', rawFeeType, rawCategory, rawCategory)
+      : null);
+  if (custom) {
+    return {
+      feeType: custom.firstLevel,
+      category: custom.secondLevel,
+      // 天猫无独立业务描述，匹配键可能是备注或归一后的分类（二级名称）
+      businessDesc: custom.businessDesc,
+    };
+  }
+  return { feeType: rawFeeType, category: rawCategory, businessDesc: rawDesc };
+}
+
 export function buildTmallDetailRows(
   rows: FinanceZfbCostStatDetailItemVo[],
 ): TmallDetailRow[] {
-  const feeTypeOf = (row: FinanceZfbCostStatDetailItemVo) =>
-    TMALL_FEE_TYPE_MAP[row.category || ''] ?? '空';
+  const withMeta = rows.map((row, index) => ({ row, index, meta: resolveTmallRowMeta(row) }));
 
   // 1. 按费用分类分组稳定排序（同费用分类内保持接口原相对顺序）
-  const sorted = rows
-    .map((row, index) => ({ row, index }))
-    .sort(
-      (a, b) =>
-        (TMALL_FEE_TYPE_ORDER[feeTypeOf(a.row)] ?? 3) -
-          (TMALL_FEE_TYPE_ORDER[feeTypeOf(b.row)] ?? 3) || a.index - b.index,
-    )
-    .map((it) => it.row);
+  const sorted = [...withMeta].sort(
+    (a, b) =>
+      (TMALL_FEE_TYPE_ORDER[a.meta.feeType] ?? 3) -
+        (TMALL_FEE_TYPE_ORDER[b.meta.feeType] ?? 3) || a.index - b.index,
+  );
 
   // 2. 费用分类 rowSpan：整组合并（同组已相邻，span = 组行数；组内非首行 = 0）
   const feeTypeSpan: number[] = new Array(sorted.length).fill(0);
   {
     let i = 0;
     while (i < sorted.length) {
-      const ft = feeTypeOf(sorted[i]);
+      const ft = sorted[i].meta.feeType;
       let j = i;
-      while (j < sorted.length && feeTypeOf(sorted[j]) === ft) j++;
+      while (j < sorted.length && sorted[j].meta.feeType === ft) j++;
       feeTypeSpan[i] = j - i > 1 ? j - i : 1;
       i = j;
     }
   }
 
-  // 3. 分类 rowSpan：仅在同一费用分类分组内连续相等才合并（与弹窗 statCategoryRowSpan 同算法）
+  // 3. 分类 rowSpan：仅在同一费用分类分组内连续相等才合并
   const categorySpan: number[] = new Array(sorted.length).fill(0);
   {
     for (let start = 0; start < sorted.length; ) {
-      const ft = feeTypeOf(sorted[start]);
+      const ft = sorted[start].meta.feeType;
       let end = start;
-      while (end < sorted.length && feeTypeOf(sorted[end]) === ft) end++;
+      while (end < sorted.length && sorted[end].meta.feeType === ft) end++;
       for (let i = start; i < end; ) {
-        const cat = remarkToCategory(sorted[i].category || '');
+        const cat = sorted[i].meta.category;
         let j = i;
-        while (j < end && remarkToCategory(sorted[j].category || '') === cat) j++;
+        while (j < end && sorted[j].meta.category === cat) j++;
         categorySpan[i] = j - i > 1 ? j - i : 1;
         i = j;
       }
@@ -205,13 +228,14 @@ export function buildTmallDetailRows(
     }
   }
 
-  return sorted.map((row, index) => ({
-    feeType: feeTypeOf(row),
-    category: remarkToCategory(row.category || '') || '-',
-    remark: row.category || '',
-    accountCode: row.accountCode || '',
-    totalIncome: row.totalIncome || 0,
-    totalExpense: row.totalExpense || 0,
+  return sorted.map((it, index) => ({
+    feeType: it.meta.feeType,
+    category: it.meta.category,
+    remark: it.row.category || '',
+    businessDesc: it.meta.businessDesc,
+    accountCode: it.row.accountCode || '',
+    totalIncome: it.row.totalIncome || 0,
+    totalExpense: it.row.totalExpense || 0,
     feeTypeSpan: feeTypeSpan[index],
     categorySpan: categorySpan[index],
   }));

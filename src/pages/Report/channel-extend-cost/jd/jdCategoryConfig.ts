@@ -44,7 +44,7 @@ export function jdCategorySourceOf(
 // 费用分类统计：取「京东账单收支计算列表」总计行每列的合计，
 // 按 分类/管报名称/业务描述 归类展示（样式参考拼多多费用统计弹窗）
 export const JD1_CATEGORY_MAPPING: JdCategoryMapping[] = [
-  { major: '推广费', category: '京东联盟', desc: '京东联盟', source: 'jd2' },
+  { major: '推广费用', category: '京东联盟', desc: '京东联盟', source: 'jd2' },
   { major: '平台费用', category: '交易服务费', desc: '交易服务费' },
   { major: '平台费用', category: '白条', desc: '代收白条网络推广技术服务费' },
   { major: '平台费用', category: '佣金', desc: '佣金', sumDescs: ['佣金', '价保返佣'] },
@@ -90,3 +90,57 @@ export const SORTED_JD1_CATEGORY_MAPPING = (() => {
       a.originIndex - b.originIndex,
   );
 })();
+
+const JD_MAJOR_ORDER: Record<string, number> = {};
+const JD_CATEGORY_ORDER: Record<string, number> = {};
+SORTED_JD1_CATEGORY_MAPPING.forEach((m) => {
+  if (JD_MAJOR_ORDER[m.major] === undefined) {
+    JD_MAJOR_ORDER[m.major] = Object.keys(JD_MAJOR_ORDER).length;
+  }
+  const catKey = `${m.major}-${m.category}`;
+  if (JD_CATEGORY_ORDER[catKey] === undefined) {
+    JD_CATEGORY_ORDER[catKey] = Object.keys(JD_CATEGORY_ORDER).length;
+  }
+});
+
+/**
+ * 按 分类 → 管报名称 重排「费用分类统计」行（稳定排序）。
+ *
+ * 自定义映射可能把兜底业务描述归到固定的 分类/管报名称（如 商品保险服务费 →
+ * 平台费用/运费险），必须让同组行连续，否则基于 rowSpan 的合并单元格会把后续行
+ * 的前两列隐藏，导致业务描述错位显示到「分类」列。
+ * 未在固定映射中的新分类/管报名称排在固定项之后，并保持首次出现顺序。
+ */
+export function sortJdCategoryRows<T extends { major: string; category: string }>(
+  rows: T[],
+): T[] {
+  const unknownMajorOrder: Record<string, number> = {};
+  const unknownCategoryOrder: Record<string, number> = {};
+  let nextMajor = Object.keys(JD_MAJOR_ORDER).length;
+  let nextCategory = Object.keys(JD_CATEGORY_ORDER).length;
+
+  const majorRank = (major: string) => {
+    if (JD_MAJOR_ORDER[major] !== undefined) return JD_MAJOR_ORDER[major];
+    if (unknownMajorOrder[major] === undefined) unknownMajorOrder[major] = nextMajor++;
+    return unknownMajorOrder[major];
+  };
+  const categoryRank = (major: string, category: string) => {
+    const catKey = `${major}-${category}`;
+    if (JD_CATEGORY_ORDER[catKey] !== undefined) return JD_CATEGORY_ORDER[catKey];
+    if (unknownCategoryOrder[catKey] === undefined) {
+      unknownCategoryOrder[catKey] = nextCategory++;
+    }
+    return unknownCategoryOrder[catKey];
+  };
+
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort(
+      (a, b) =>
+        majorRank(a.row.major) - majorRank(b.row.major) ||
+        categoryRank(a.row.major, a.row.category) -
+          categoryRank(b.row.major, b.row.category) ||
+        a.index - b.index,
+    )
+    .map((it) => it.row);
+}

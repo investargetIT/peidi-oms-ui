@@ -23,6 +23,7 @@ import {
   TMALL_FEE_TYPE_MAP,
   TMALL_FEE_TYPE_GROUPS,
   TMALL_REMARK_CATEGORY_MAP,
+  resolveTmallRowMeta,
 } from './batchStatBuilder';
 
 // 「费用分类」映射（分类 → 推广费用 / 平台费用 / 其他）与「备注 → 分类」映射
@@ -214,9 +215,9 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
   // rowSpan 合并要求相同费用分类的行连续，因此展示前先排序（仅影响明细表展示顺序，余额对账汇总不受影响）。
   const statDetailRows = useMemo(() => {
     const groupOrder: Record<string, number> = { 推广费用: 0, 平台费用: 1, 其他: 2, 空: 3 };
-    // 兜底：映射之外的分类归为「空」，追加到末尾展示
+    // 兜底：映射之外的分类归为「空」，追加到末尾展示；其他/空时命中自定义业务映射
     const feeTypeOf = (row: FinanceZfbCostStatDetailItemVo) =>
-      TMALL_FEE_TYPE_MAP[row.category || ''] ?? '空';
+      resolveTmallRowMeta(row).feeType;
     return statRows
       .map((row, index) => ({ row, index }))
       .sort(
@@ -232,7 +233,7 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
     const count: Record<string, number> = {};
     const firstIndex: Record<string, number> = {};
     statDetailRows.forEach((row, index) => {
-      const feeType = TMALL_FEE_TYPE_MAP[row.category || ''] ?? '空';
+      const feeType = resolveTmallRowMeta(row).feeType;
       if (firstIndex[feeType] === undefined) firstIndex[feeType] = index;
       count[feeType] = (count[feeType] || 0) + 1;
     });
@@ -243,26 +244,20 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
   // 合并（其余费用分类组内若同分类被打断，也不会跨组误合，保证 rowSpan 连续合法）。
   const statCategoryRowSpan = useMemo(() => {
     const spans: number[] = new Array(statDetailRows.length).fill(0);
+    const catOf = (row: FinanceZfbCostStatDetailItemVo) => resolveTmallRowMeta(row).category;
     statDetailRows.forEach((row, index) => {
       if (index === 0) {
         let c = 1;
-        while (
-          index + c < statDetailRows.length &&
-          remarkToCategory(statDetailRows[index + c].category || '') ===
-            remarkToCategory(row.category || '')
-        ) {
+        while (index + c < statDetailRows.length && catOf(statDetailRows[index + c]) === catOf(row)) {
           c += 1;
         }
         spans[index] = c;
       } else {
-        const prevCat = remarkToCategory(statDetailRows[index - 1].category || '');
-        const curCat = remarkToCategory(row.category || '');
+        const prevCat = catOf(statDetailRows[index - 1]);
+        const curCat = catOf(row);
         if (prevCat !== curCat) {
           let c = 1;
-          while (
-            index + c < statDetailRows.length &&
-            remarkToCategory(statDetailRows[index + c].category || '') === curCat
-          ) {
+          while (index + c < statDetailRows.length && catOf(statDetailRows[index + c]) === curCat) {
             c += 1;
           }
           spans[index] = c;
@@ -428,7 +423,7 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
       // 按固定映射由「分类」归一为 推广费用/平台费用/其他；映射之外的分类兜底为「空」并追加到末尾；
       // 相同费用分类的行通过 rowSpan 合并（明细行已按费用分类排序，保证合并区域连续）
       render: (_: unknown, record: FinanceZfbCostStatDetailItemVo, index: number) => {
-        const feeType = TMALL_FEE_TYPE_MAP[record.category || ''] ?? '空';
+        const feeType = resolveTmallRowMeta(record).feeType;
         const isFirst = statFeeTypeSpan.firstIndex[feeType] === index;
         return {
           children: <span style={{ fontSize: 12, fontWeight: 'bold' }}>{feeType}</span>,
@@ -443,7 +438,7 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
       key: 'category',
       width: 180,
       render: (_: unknown, record: FinanceZfbCostStatDetailItemVo, index: number) => {
-        const cat = remarkToCategory(record.category) ?? '-';
+        const cat = resolveTmallRowMeta(record).category;
         return {
           children: <span style={{ fontSize: 12 }}>{cat}</span>,
           props: { rowSpan: statCategoryRowSpan[index] || 0 },

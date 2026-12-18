@@ -732,7 +732,7 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                     key: 'feeMajorCategory',
                     width: 90,
                     render: (_: unknown, record: any, index: number) => {
-                      const major = getFeeMajorCategory(getFeeCategory(record.businessCode));
+                      const major = record.feeMajorCategory;
                       const isFirst = majorFirstIndex[major] === index;
                       return {
                         children: <span style={{ fontSize: 12, fontWeight: 'bold' }}>{major}</span>,
@@ -746,7 +746,7 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                     key: 'feeCategory',
                     width: 100,
                     render: (_: unknown, record: any, index: number) => {
-                      const cat = getFeeCategory(record.businessCode);
+                      const cat = record.feeCategory;
                       const isFirst = categoryFirstIndex[cat] === index;
                       return {
                         children: <span style={{ fontSize: 12, fontWeight: 'bold' }}>{cat}</span>,
@@ -760,7 +760,7 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                     key: 'incomeSum',
                     width: 110,
                     render: (_: unknown, record: any, index: number) => {
-                      const cat = getFeeCategory(record.businessCode);
+                      const cat = record.feeCategory;
                       const isFirst = categoryFirstIndex[cat] === index;
                       return {
                         children: (
@@ -778,7 +778,7 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                     key: 'expenseSum',
                     width: 110,
                     render: (_: unknown, record: any, index: number) => {
-                      const cat = getFeeCategory(record.businessCode);
+                      const cat = record.feeCategory;
                       const isFirst = categoryFirstIndex[cat] === index;
                       return {
                         children: (

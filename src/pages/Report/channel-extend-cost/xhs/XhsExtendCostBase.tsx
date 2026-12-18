@@ -9,6 +9,7 @@ import ChannelExtendCostApi, {
   type ShopVo,
 } from '@/services/channelExtendCostApi';
 import { displayShopName } from '../common/shopNameMap';
+import { resolveCustomFeeClassification } from '../common/customFeeMapping';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import {
   LogicInfoSplitLayout,
@@ -250,20 +251,28 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
   const xhsStatRows = useMemo(() => {
     const byCat: Record<string, any[]> = {};
     xhsStatData.forEach((it) => {
-      const cat = getXhsCategory(it.name);
+      const rawCat = getXhsCategory(it.name);
       const v = typeof it.value === 'number' ? it.value : 0;
       // 展示名：计佣基数 →「其他（净收入）」，其余沿用接口返回 name
-      const displayName = it.name === '计佣基数' ? '其他（净收入）' : it.name || '-';
+      const rawName = it.name === '计佣基数' ? '其他（净收入）' : it.name || '-';
+      const custom = resolveCustomFeeClassification('小红书', rawCat, rawName, it.name);
+      const cat = custom ? custom.firstLevel : rawCat;
+      const displayName = custom ? custom.secondLevel : rawName;
       const row = {
         category: cat,
         name: displayName,
+        businessDesc: it.name || '',
         income: it.type === '收入' ? v : 0,
         expense: it.type === '支出' ? v : 0,
       };
       (byCat[cat] = byCat[cat] || []).push(row);
     });
     const rows: any[] = [];
-    XHS_CATEGORY_ORDER.forEach((cat) => {
+    const orderedCats = [...XHS_CATEGORY_ORDER];
+    Object.keys(byCat).forEach((cat) => {
+      if (!orderedCats.includes(cat)) orderedCats.push(cat);
+    });
+    orderedCats.forEach((cat) => {
       (byCat[cat] || []).forEach((r) => rows.push(r));
     });
     // 分类列合并计数 / 首行下标

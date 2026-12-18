@@ -1,4 +1,5 @@
 import dayjs from 'dayjs';
+import { resolveCustomFeeClassification } from '../common/customFeeMapping';
 import type {
   FinanceJd1CalculateStatVo,
   FinanceJd2ExpenseStatVo,
@@ -9,6 +10,7 @@ import {
   MERGED_INTO_COMMISSION_DESCS,
   FORCED_SHOW_DESCS,
   jdCategorySourceOf,
+  sortJdCategoryRows,
 } from './jdCategoryConfig';
 
 /**
@@ -188,15 +190,22 @@ export function buildJdCategoryTable(args: {
   ]);
   const unmappedDescs = jd1Columns.filter((desc) => !mappedDescs.has(desc));
   unmappedDescs.forEach((desc) => {
-    candidateRows.push({ major: '', category: '', desc, amount: jd1SummaryRow[desc] });
+    const custom = resolveCustomFeeClassification('京东', '', '', desc);
+    candidateRows.push({
+      major: custom ? custom.firstLevel : '',
+      category: custom ? custom.secondLevel : '',
+      desc,
+      amount: jd1SummaryRow[desc],
+    });
   });
 
   // 2) 过滤：业务描述没数据就不展示；交易服务费/直营服务费/运营服务费必须展示（没数据也展示 '-'）
-  const rows = candidateRows.filter(
+  const filteredRows = candidateRows.filter(
     (r) => r.amount !== undefined || FORCED_SHOW_DESCS.includes(r.desc),
   );
 
-  // 3) 按过滤后的最终顺序重算 rowSpan 合并元信息（Excel 渲染用数组下标对齐）
+  // 3) 按 分类/管报名称 重排（自定义映射归入固定分组后需与实际行连续），再重算 rowSpan 合并元信息
+  const rows = sortJdCategoryRows(filteredRows);
   const majorCount: Record<string, number> = {};
   const categoryCount: Record<string, number> = {};
   const majorFirstIndex: Record<string, number> = {};

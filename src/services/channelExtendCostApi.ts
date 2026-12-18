@@ -748,6 +748,149 @@ export class ChannelExtendCostApi {
   }> {
     return channelExtendCostRequest.get('/wm-cost-summary', { params });
   }
+
+  /**
+   * 管报费用回填：把前端费用统计结果写入 finance_fee_report_detail
+   * POST /oms/finance/channel-extend-cost/fee-report/import
+   */
+  static async importFeeReport(req: FinanceFeeReportImportReq): Promise<{
+    code: number;
+    data: FinanceFeeReportImportRespVo;
+    msg: string;
+    success?: boolean;
+  }> {
+    return channelExtendCostRequest.post('/fee-report/import', req);
+  }
+
+  /**
+   * 下载管报费用明细（Excel：年月/店名/一级/二级/未税金额/税率/价税合计；含 finance_report_other_fee 其他费用）
+   * GET /oms/finance/channel-extend-cost/finance_fee_report_detail/download
+   */
+  static async downloadFinanceFeeReportDetail(yearMonth: string): Promise<Blob> {
+    const resp = await channelExtendCostRequest.get('/finance_fee_report_detail/download', {
+      params: { yearMonth },
+      responseType: 'blob',
+      showLoading: false,
+      showErrorMessage: false,
+      timeout: EXPORT_TIMEOUT,
+    });
+    return resp as unknown as Blob;
+  }
+
+  /**
+   * 查询管报费用明细（新表）
+   * GET /oms/finance/channel-extend-cost/fee-report/rows
+   */
+  static async getFeeReportRows(yearMonth: string): Promise<{
+    code: number;
+    data: FinanceFeeReportRowVo[];
+    msg: string;
+    success?: boolean;
+  }> {
+    return channelExtendCostRequest.get('/fee-report/rows', { params: { yearMonth } });
+  }
+
+  /**
+   * 管报费用业务自定义映射列表
+   * GET /oms/finance/channel-extend-cost/fee-custom-mapping/list
+   */
+  static async getFeeCustomMappings(): Promise<{
+    code: number;
+    data: FinanceFeeCustomMapping[];
+    msg: string;
+    success?: boolean;
+  }> {
+    return channelExtendCostRequest.get('/fee-custom-mapping/list', {
+      showLoading: false,
+      showErrorMessage: false,
+    });
+  }
+
+  /**
+   * 新增/编辑管报费用业务自定义映射
+   * POST /oms/finance/channel-extend-cost/fee-custom-mapping/save
+   */
+  static async saveFeeCustomMapping(req: FinanceFeeCustomMappingSaveReq): Promise<{
+    code: number;
+    data: FinanceFeeCustomMapping;
+    msg: string;
+    success?: boolean;
+  }> {
+    return channelExtendCostRequest.post('/fee-custom-mapping/save', req);
+  }
+
+  /**
+   * 删除管报费用业务自定义映射
+   * POST /oms/finance/channel-extend-cost/fee-custom-mapping/delete?id=
+   */
+  static async deleteFeeCustomMapping(id: number): Promise<{
+    code: number;
+    data: boolean;
+    msg: string;
+    success?: boolean;
+  }> {
+    return channelExtendCostRequest.post('/fee-custom-mapping/delete', null, {
+      params: { id },
+    });
+  }
+}
+
+export interface FinanceFeeReportImportItem {
+  platform: string;
+  shopId: number;
+  shopName: string;
+  firstLevel: string;
+  secondLevel: string;
+  /** 业务描述（用于后端匹配自定义映射及税率） */
+  businessDesc?: string;
+  taxIncludedIncome: number;
+}
+
+export interface FinanceFeeCustomMapping {
+  id?: number;
+  channel: string;
+  businessDesc: string;
+  firstLevel: string;
+  secondLevel: string;
+  taxRate: number;
+  isDel?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface FinanceFeeCustomMappingSaveReq {
+  id?: number;
+  channel: string;
+  businessDesc: string;
+  firstLevel: string;
+  secondLevel: string;
+  taxRate: number;
+}
+
+export interface FinanceFeeReportImportReq {
+  yearMonth: string;
+  rows: FinanceFeeReportImportItem[];
+}
+
+export interface FinanceFeeReportImportRespVo {
+  rowCount?: number;
+  shopCount?: number;
+  defaultTaxCount?: number;
+}
+
+export interface FinanceFeeReportRowVo {
+  yearMonth?: string;
+  shopId?: number;
+  shopName?: string;
+  platform?: string;
+  firstLevel?: string;
+  secondLevel?: string;
+  untaxedIncome?: number;
+  taxRate?: number;
+  taxIncludedIncome?: number;
+  channel?: string;
+  untaxedAmount?: number;
+  totalAmount?: number;
 }
 
 // 默认导出实例
