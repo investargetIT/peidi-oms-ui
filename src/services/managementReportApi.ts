@@ -434,7 +434,7 @@ export interface JdFeeSaveItem {
 }
 
 /**
- * 京东自营费用保存 / 查询请求
+ * 其他费用保存 / 查询请求
  */
 export interface JdFeeSaveReq {
   /**
@@ -442,11 +442,11 @@ export interface JdFeeSaveReq {
    */
   type: number;
   /**
-   * 结算日期 yyyy-MM-dd
+   * 归属年月 yyyy-MM（费用每月一笔）
    */
-  dataDate: string;
+  yearMonth: string;
   /**
-   * 费用明细（按 type + dataDate 整份覆盖）
+   * 费用明细（按 type + yearMonth 整份覆盖）
    */
   items: JdFeeSaveItem[];
 }
@@ -456,11 +456,14 @@ export interface JdFeeQueryReq {
    * 数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 13-京东1号店
    */
   type: number;
-  dataDate: string;
+  /**
+   * 归属年月 yyyy-MM
+   */
+  yearMonth: string;
 }
 
 /**
- * 追加 / 更新一条其他费用（按 type + dataDate + category + name upsert，不影响其它费用）
+ * 追加 / 更新一条其他费用（按 type + yearMonth + category + name upsert，不影响其它费用）
  */
 export interface JdFeeAddReq {
   /**
@@ -468,9 +471,9 @@ export interface JdFeeAddReq {
    */
   type: number;
   /**
-   * 结算日期 yyyy-MM-dd
+   * 归属年月 yyyy-MM（费用每月一笔）
    */
-  dataDate: string;
+  yearMonth: string;
   /**
    * 费用类别：快递费 / 推广费用 / 平台费用 / 公共费用分摊
    */
@@ -1414,7 +1417,7 @@ export class ManagementReportApi {
   /**
    * 追加 / 更新一条费用（推荐）
    * POST /oms/finance/jd-fee/add
-   * 按 type + dataDate + category + name upsert，不影响同 type+日期的其它费用
+   * 按 type + yearMonth + category + name upsert，不影响同 type+年月的其它费用
    */
   static async addJdFee(params: JdFeeAddReq): Promise<ResponseData<JdFeeVo>> {
     return omsRequest.post('/finance/jd-fee/add', params);
@@ -1423,7 +1426,7 @@ export class ManagementReportApi {
   /**
    * 保存 / 更新其他费用（type=4/5/9/10/13）
    * POST /oms/finance/jd-fee/save
-   * 按 type + dataDate 整份覆盖（会先删除该日期全部费用）
+   * 按 type + yearMonth 整份覆盖（会先删除该年月全部费用，费用每月一笔）
    */
   static async saveJdFee(params: JdFeeSaveReq): Promise<ResponseData<JdFeeVo[]>> {
     return omsRequest.post('/finance/jd-fee/save', params);

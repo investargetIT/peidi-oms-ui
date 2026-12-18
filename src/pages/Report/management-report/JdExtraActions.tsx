@@ -37,7 +37,7 @@ const FEE_TYPE_OPTIONS = [
 interface JdExtraActionsProps {
   /** 当前管报数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 12-线下(U9) 13-京东1号店 */
   reportType: number;
-  /** 主页面当前选择的销售月份，用于默认结算日期 / 上传归属月份 */
+  /** 主页面当前选择的销售月份，用于默认归属年月 / 上传归属月份 */
   month: Dayjs | null;
   /** 上传 / 保存成功后刷新主表 */
   onChanged: () => void;
@@ -54,6 +54,10 @@ interface FeeItemRow {
 
 const getDefaultDate = (month: Dayjs | null) =>
   (month || dayjs().subtract(1, 'month')).endOf('month');
+
+/** 费用录入默认归属年月（取主页面当前月份） */
+const getDefaultFeeMonth = (month: Dayjs | null) =>
+  (month || dayjs().subtract(1, 'month')).startOf('month');
 
 /**
  * 网关会把「接口不存在」的 404 包成 code=200 的响应体：
@@ -109,7 +113,7 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
   /* ---- 费用录入 ---- */
   const [feeOpen, setFeeOpen] = useState(false);
   const [feeType, setFeeType] = useState<number>(reportType);
-  const [feeDate, setFeeDate] = useState<Dayjs | null>(getDefaultDate(month));
+  const [feeMonth, setFeeMonth] = useState<Dayjs | null>(getDefaultFeeMonth(month));
   const [feeItems, setFeeItems] = useState<FeeItemRow[]>([]);
   const [feeLoading, setFeeLoading] = useState(false);
   const [feeSaving, setFeeSaving] = useState(false);
@@ -371,15 +375,15 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
   };
 
   /* ---- 费用录入 ---- */
-  const loadFeeItems = async (type: number, date: Dayjs | null) => {
-    if (!type || !date) {
+  const loadFeeItems = async (type: number, month: Dayjs | null) => {
+    if (!type || !month) {
       return;
     }
     setFeeLoading(true);
     try {
       const res = await ManagementReportApi.queryJdFee({
         type,
-        dataDate: date.format('YYYY-MM-DD'),
+        yearMonth: month.format('YYYY-MM'),
       });
       if (res.code === 200) {
         const list: JdFeeVo[] = res.data || [];
@@ -405,21 +409,21 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
   };
 
   const openFeeModal = async () => {
-    const defaultDate = getDefaultDate(month);
+    const defaultMonth = getDefaultFeeMonth(month);
     setFeeOpen(true);
-    setFeeDate(defaultDate);
+    setFeeMonth(defaultMonth);
     setFeeItems([]);
     setFeeType(reportType);
-    await loadFeeItems(reportType, defaultDate);
+    await loadFeeItems(reportType, defaultMonth);
   };
 
   const handleFeeTypeChange = (value: number) => {
     setFeeType(value);
-    loadFeeItems(value, feeDate);
+    loadFeeItems(value, feeMonth);
   };
 
-  const handleFeeDateChange = (value: Dayjs | null) => {
-    setFeeDate(value);
+  const handleFeeMonthChange = (value: Dayjs | null) => {
+    setFeeMonth(value);
     if (value) {
       loadFeeItems(feeType, value);
     }
@@ -526,12 +530,12 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
       message.error('请选择数据类型');
       return;
     }
-    if (!feeDate) {
-      message.error('请选择结算日期');
+    if (!feeMonth) {
+      message.error('请选择归属年月');
       return;
     }
 
-    // 逐条新增 / 更新（同 type+日期+类别+名称 覆盖），不会删除该日期下的其它费用
+    // 逐条新增 / 更新（同 type+年月+类别+名称 覆盖），不会删除该年月下的其它费用
     const items = feeItems.filter((item) => (item.name || '').trim());
 
     if (!items.length) {
@@ -545,7 +549,7 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
       for (const item of items) {
         const res = await ManagementReportApi.addJdFee({
           type: feeType,
-          dataDate: feeDate.format('YYYY-MM-DD'),
+          yearMonth: feeMonth.format('YYYY-MM'),
           category: item.category,
           name: (item.name || '').trim(),
           amount: item.amount === undefined || item.amount === null ? null : Number(item.amount),
@@ -802,10 +806,10 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
         <Alert
           type="warning"
           showIcon
-          message="保存时按「数据类型 + 结算日期 + 费用类别 + 子分类名称」逐条新增或更新"
+          message="保存时按「数据类型 + 归属年月 + 费用类别 + 子分类名称」逐条新增或更新，费用每月一笔"
           description={
             <div style={{ fontSize: 12, lineHeight: 1.7 }}>
-              1. 只影响本次填写的费用，不会删除该日期下其它已存在的费用（如上传自动生成的平台费用）
+              1. 只影响本次填写的费用，不会删除该年月下其它已存在的费用（如上传自动生成的平台费用）
               <br />
               2. 费用类别可选：快递费 / 推广费用 / 平台费用 / 公共费用分摊；同一类别可添加多行子分类
               <br />
@@ -830,14 +834,14 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
           </div>
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
             <span style={{ fontSize: 12, color: '#666' }}>
-              结算日期 <span style={{ color: '#ff4d4f' }}>*</span>
+              归属年月 <span style={{ color: '#ff4d4f' }}>*</span>
             </span>
-            <DatePicker
+            <DatePicker.MonthPicker
               style={{ width: '100%' }}
-              value={feeDate}
-              format="YYYY-MM-DD"
-              placeholder="请选择结算日期"
-              onChange={handleFeeDateChange}
+              value={feeMonth}
+              format="YYYY-MM"
+              placeholder="请选择归属年月"
+              onChange={handleFeeMonthChange}
             />
           </div>
         </div>
