@@ -2,6 +2,7 @@ import type {
   FinanceZfbCostStatVo,
   FinanceZfbCostStatDetailItemVo,
 } from '@/services/channelExtendCostApi';
+import { resolveCustomFeeClassification } from '../common/customFeeMapping';
 
 /**
  * 支付宝 - 批量导出统计计算
@@ -109,6 +110,8 @@ export interface ZfbDetailRow {
   totalExpense: number;
   /** 费用分类 rowSpan（>1 表示该行起始并向下合并 n 格；0 = 已被合并） */
   feeTypeSpan: number;
+  /** 原始业务描述（接口 category，用于自定义映射回填/税率匹配） */
+  businessDesc?: string;
 }
 
 /** 支付宝账单明细汇总「总计行」 */
@@ -158,41 +161,56 @@ export interface ZfbBatchStatResult {
  *  4. 费用分类列整组合并（rowSpan）。
  * 与 ZfbExtendCostBase.tsx 的 zfbDetailRows / zfbFeeTypeSpan 完全同口径。
  */
+export function resolveZfbRowMeta(row: FinanceZfbCostStatDetailItemVo): {
+  feeType: string;
+  category: string;
+  businessDesc: string;
+} {
+  const rawDesc = row.category || '';
+  const rawFeeType = ZFB_FEE_TYPE_MAP[rawDesc] ?? '空';
+  const custom = resolveCustomFeeClassification('天猫', rawFeeType, rawDesc, rawDesc);
+  if (custom) {
+    return {
+      feeType: custom.firstLevel,
+      category: custom.secondLevel,
+      businessDesc: custom.businessDesc,
+    };
+  }
+  return { feeType: rawFeeType, category: rawDesc, businessDesc: rawDesc };
+}
+
 export function buildZfbDetailRows(
   rows: FinanceZfbCostStatDetailItemVo[],
 ): ZfbDetailRow[] {
-  const feeTypeOf = (row: FinanceZfbCostStatDetailItemVo) =>
-    ZFB_FEE_TYPE_MAP[row.category || ''] ?? '空';
-
   // 1. 按费用分类稳定分组排序（同组内保持接口原相对顺序）
   const sorted = rows
-    .map((row, index) => ({ row, index }))
+    .map((row, index) => ({ row, index, meta: resolveZfbRowMeta(row) }))
     .sort(
       (a, b) =>
-        (ZFB_FEE_TYPE_ORDER[feeTypeOf(a.row)] ?? 3) -
-          (ZFB_FEE_TYPE_ORDER[feeTypeOf(b.row)] ?? 3) || a.index - b.index,
-    )
-    .map((it) => it.row);
+        (ZFB_FEE_TYPE_ORDER[a.meta.feeType] ?? 3) -
+          (ZFB_FEE_TYPE_ORDER[b.meta.feeType] ?? 3) || a.index - b.index,
+    );
 
   // 2. 费用分类 rowSpan：整组合并（同组已相邻，span = 组行数；组内非首行 = 0）
   const feeTypeSpan: number[] = new Array(sorted.length).fill(0);
   {
     let i = 0;
     while (i < sorted.length) {
-      const ft = feeTypeOf(sorted[i]);
+      const ft = sorted[i].meta.feeType;
       let j = i;
-      while (j < sorted.length && feeTypeOf(sorted[j]) === ft) j++;
+      while (j < sorted.length && sorted[j].meta.feeType === ft) j++;
       feeTypeSpan[i] = j - i > 1 ? j - i : 1;
       i = j;
     }
   }
 
-  return sorted.map((row, index) => ({
-    feeType: feeTypeOf(row),
-    category: row.category || '',
-    accountCode: row.accountCode || '',
-    totalIncome: row.totalIncome || 0,
-    totalExpense: row.totalExpense || 0,
+  return sorted.map((it, index) => ({
+    feeType: it.meta.feeType,
+    category: it.meta.category,
+    businessDesc: it.meta.businessDesc,
+    accountCode: it.row.accountCode || '',
+    totalIncome: it.row.totalIncome || 0,
+    totalExpense: it.row.totalExpense || 0,
     feeTypeSpan: feeTypeSpan[index],
   }));
 }

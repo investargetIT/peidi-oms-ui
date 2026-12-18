@@ -50,7 +50,7 @@ export interface ManagementReportQueryReq {
    * 7-招行内购 8-宁波银行 9-天猫国际 10-亚马逊 11-沃尔玛山姆 12-线下(U9 应收单)
    * 13-京东1号店（返回 jdList + feeList，与 type=4 同结构）
    * 注：type=6 必须整月查询（startDate 为当月 1 号、endDate 为当月最后一天）；
-   * type=9/10 复用 jdList（不返回 feeList），type=7/8 返回 zhaohangList / ningboList；
+   * type=9/10 返回 jdList + feeList（费用存 finance_report_other_fee type=9/10），type=7/8 返回 zhaohangList / ningboList；
    * type=11 返回 walmartDetailList（明细表）+ walmartProfitList（利润表）；
    * type=12 返回 offlineU9List（智创 + 瑞驰合并，按立账日期过滤），与 type=2 线下是两套数据源
    */
@@ -300,7 +300,7 @@ export interface TmallFlashSaleVo {
 }
 
 /**
- * 京东自营费用子分类返回对象（type=4 / type=5）
+ * 其他费用子分类返回对象（type=4 / 5 / 9 / 10 / 13）
  */
 export interface JdFeeVo {
   /**
@@ -438,7 +438,7 @@ export interface JdFeeSaveItem {
  */
 export interface JdFeeSaveReq {
   /**
-   * 数据类型：4-京东自营 5-天猫超市 13-京东1号店
+   * 数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 13-京东1号店
    */
   type: number;
   /**
@@ -453,7 +453,7 @@ export interface JdFeeSaveReq {
 
 export interface JdFeeQueryReq {
   /**
-   * 数据类型：4-京东自营 5-天猫超市 13-京东1号店
+   * 数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 13-京东1号店
    */
   type: number;
   dataDate: string;
@@ -464,7 +464,7 @@ export interface JdFeeQueryReq {
  */
 export interface JdFeeAddReq {
   /**
-   * 数据类型：4-京东自营 5-天猫超市 13-京东1号店
+   * 数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 13-京东1号店
    */
   type: number;
   /**
@@ -706,6 +706,7 @@ export interface TmcsUploadReq {
  * 管报数据查询返回对象
  */
 export interface ManagementReportQueryVo {
+  /** 其他费用（finance_report_other_fee）：type=4 京东自营 / 5 天猫超市 / 9 天猫国际 / 10 亚马逊 / 13 京东1号店 */
   feeList?: JdFeeVo[];
   /**
    * 京东自营（type=4）/ 天猫国际（type=9）/ 亚马逊（type=10）/ 京东1号店（type=13）共用
@@ -1420,7 +1421,7 @@ export class ManagementReportApi {
   }
 
   /**
-   * 保存 / 更新京东自营费用
+   * 保存 / 更新其他费用（type=4/5/9/10/13）
    * POST /oms/finance/jd-fee/save
    * 按 type + dataDate 整份覆盖（会先删除该日期全部费用）
    */
@@ -1429,7 +1430,7 @@ export class ManagementReportApi {
   }
 
   /**
-   * 精确查询京东自营 / 天猫超市费用
+   * 精确查询其他费用（type=4/5/9/10/13）
    * POST /oms/finance/jd-fee/query
    */
   static async queryJdFee(params: JdFeeQueryReq): Promise<ResponseData<JdFeeVo[]>> {

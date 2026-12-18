@@ -1,4 +1,5 @@
 import type { FinanceKuaishouCostStatItemVo } from '@/services/channelExtendCostApi';
+import { resolveCustomFeeClassification } from '../common/customFeeMapping';
 
 /**
  * 快手 - 批量导出统计计算
@@ -63,6 +64,8 @@ export interface KuaishouDetailRow {
   category: string;
   /** 管报名称 */
   name: string;
+  /** 原始业务描述（取数 name） */
+  businessDesc?: string;
   income: number;
   expense: number;
 }
@@ -127,11 +130,38 @@ export function buildKuaishouStat(args: {
       value = value - refund;
       type = value >= 0 ? '收入' : '支出';
     }
+    const custom = resolveCustomFeeClassification(
+      '快手',
+      def.category,
+      def.displayName,
+      def.sourceName,
+    );
     rows.push({
-      category: def.category,
-      name: def.displayName,
+      category: custom ? custom.firstLevel : def.category,
+      name: custom ? custom.secondLevel : def.displayName,
+      businessDesc: def.sourceName,
       income: type === '收入' ? value : 0,
       expense: type === '支出' ? value : 0,
+    });
+  });
+
+  // 后端出现模板之外的业务描述时：若命中用户维护的自定义映射，也按映射归类展示
+  const handledNames = new Set([
+    ...KUAISHOU_ROW_DEFS.map((d) => d.sourceName),
+    NET_REFUND_NAME,
+  ]);
+  kuaishouStatData.forEach((it) => {
+    const name = it.name || '';
+    if (!name || handledNames.has(name)) return;
+    const custom = resolveCustomFeeClassification('快手', '', '', name);
+    if (!custom) return;
+    const value = typeof it.value === 'number' ? it.value : 0;
+    rows.push({
+      category: custom.firstLevel,
+      name: custom.secondLevel,
+      businessDesc: name,
+      income: it.type === '收入' ? value : 0,
+      expense: it.type === '支出' ? value : 0,
     });
   });
 
@@ -175,6 +205,16 @@ export function buildKuaishouStat(args: {
     incomeItems,
     expenseItems,
   };
+
+  // 分类列合并要求同分类行连续：按分类首次出现顺序稳定重排（保持现有分组顺序），
+  // 使自定义映射归入已存在分类的行与同组相邻，避免 rowSpan=0 导致管报名称错位到分类列
+  const categoryOrder: Record<string, number> = {};
+  rows.forEach((r) => {
+    if (categoryOrder[r.category] === undefined) {
+      categoryOrder[r.category] = Object.keys(categoryOrder).length;
+    }
+  });
+  rows.sort((a, b) => categoryOrder[a.category] - categoryOrder[b.category]);
 
   // —— 分类列合并计数 / 首行下标 ——
   const catCount: Record<string, number> = {};

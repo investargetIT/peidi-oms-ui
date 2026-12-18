@@ -21,7 +21,7 @@ import {
   LogicBalanceSource,
 } from '../shared/LogicInfoModal';
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
-import { ZFB_FEE_TYPE_GROUPS, ZFB_FEE_TYPE_MAP } from './batchStatBuilder';
+import { ZFB_FEE_TYPE_GROUPS, resolveZfbRowMeta } from './batchStatBuilder';
 
 // 「费用分类」映射（分类 → 推广费用 / 平台费用 / 其他）已抽到 batchStatBuilder
 // （ZFB_FEE_TYPE_GROUPS / ZFB_FEE_TYPE_MAP），弹窗与「批量导出」共用同一份，
@@ -217,9 +217,8 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
   // rowSpan 合并要求相同费用分类的行连续，因此展示前先排序（仅影响明细表展示顺序，余额对账汇总不受影响）。
   const zfbDetailRows = useMemo(() => {
     const groupOrder: Record<string, number> = { 推广费用: 0, 平台费用: 1, 其他: 2, 空: 3 };
-    // 兜底：映射之外的分类归为「空」，追加到末尾展示
-    const feeTypeOf = (row: FinanceZfbCostStatDetailItemVo) =>
-      ZFB_FEE_TYPE_MAP[row.category || ''] ?? '空';
+    // 兜底：映射之外的分类归为「空」，追加到末尾展示；其他/空时命中自定义业务映射
+    const feeTypeOf = (row: FinanceZfbCostStatDetailItemVo) => resolveZfbRowMeta(row).feeType;
     return zfbRows
       .map((row, index) => ({ row, index }))
       .sort(
@@ -235,7 +234,7 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
     const count: Record<string, number> = {};
     const firstIndex: Record<string, number> = {};
     zfbDetailRows.forEach((row, index) => {
-      const feeType = ZFB_FEE_TYPE_MAP[row.category || ''] ?? '空';
+      const feeType = resolveZfbRowMeta(row).feeType;
       if (firstIndex[feeType] === undefined) firstIndex[feeType] = index;
       count[feeType] = (count[feeType] || 0) + 1;
     });
@@ -397,7 +396,7 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
       // 按固定映射由「分类」归一为 推广费用/平台费用/其他；映射之外的分类兜底为「空」并追加到末尾；
       // 相同费用分类的行通过 rowSpan 合并（明细行已按费用分类排序，保证合并区域连续）
       render: (_: unknown, record: FinanceZfbCostStatDetailItemVo, index: number) => {
-        const feeType = ZFB_FEE_TYPE_MAP[record.category || ''] ?? '空';
+        const feeType = resolveZfbRowMeta(record).feeType;
         const isFirst = zfbFeeTypeSpan.firstIndex[feeType] === index;
         return {
           children: <span style={{ fontSize: 12, fontWeight: 'bold' }}>{feeType}</span>,
@@ -405,7 +404,14 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
         };
       },
     },
-    { title: '分类', dataIndex: 'category', key: 'category', width: 180 },
+    {
+      title: '分类',
+      dataIndex: 'category',
+      key: 'category',
+      width: 180,
+      render: (_: unknown, record: FinanceZfbCostStatDetailItemVo) =>
+        resolveZfbRowMeta(record).category,
+    },
     { title: '对方账号', dataIndex: 'accountCode', key: 'accountCode', width: 200 },
     {
       title: '收入金额（元）',

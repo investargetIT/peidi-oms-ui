@@ -1,3 +1,4 @@
+import { resolveCustomFeeClassification } from '../common/customFeeMapping';
 import type { FinanceLedgerSummaryRowVo } from '@/services/channelExtendCostApi';
 import { WX_WM_DEFAULT_MAPPING } from '../common/wxWmCategoryConfig';
 
@@ -25,6 +26,8 @@ export interface WxDetailRow {
   accountType: string;
   /** 金额（元，保留正负号；收入为正、支出为负） */
   amount: number;
+  /** 业务描述（业务类型，用于自定义映射回填/税率匹配） */
+  businessDesc?: string;
 }
 
 export interface WxBalanceSummary {
@@ -103,14 +106,22 @@ export function buildWxStat(args: {
     const amount = it.accountType === '支出' ? -Math.abs(rawAmount) : rawAmount;
     // 业务类型 -> 分类/费用分类 自定义映射（命中则覆盖后端返回，否则用后端自带值）
     const rule = WX_WM_DEFAULT_MAPPING[it.businessType || ''];
-    const category = rule?.category ?? (it.category || '');
+    const rawExpenseCategory = rule?.expenseCategory ?? (it.expenseCategory || '');
+    const rawCategory = rule?.category ?? (it.category || '');
+    const custom =
+      it.businessType === '总计'
+        ? null
+        : resolveCustomFeeClassification('微信', rawExpenseCategory, rawCategory, it.businessType);
+    const category = custom ? custom.secondLevel : rawCategory;
+    const expenseCategory = custom ? custom.firstLevel : rawExpenseCategory;
     const row: WxDetailRow = {
-      expenseCategory: rule?.expenseCategory ?? (it.expenseCategory || ''),
+      expenseCategory,
       // 分类：优先使用自定义映射（业务类型 -> 分类），否则用后端返回的 category
       category,
       businessType: it.businessType || '',
       accountType: it.accountType || '',
       amount,
+      businessDesc: it.businessType || '',
     };
     if (it.businessType === '总计') {
       totalRow = row;
