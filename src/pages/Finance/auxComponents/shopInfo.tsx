@@ -1,6 +1,6 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import FinanceApi from '@/services/financeApi';
-import { Button, Form, FormInstance, Input, message, Modal, Radio, Select, Table } from 'antd';
+import { AutoComplete, Button, Form, FormInstance, Input, message, Modal, Radio, Select, Table } from 'antd';
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import dayjs from 'dayjs';
@@ -16,11 +16,11 @@ const EXPORT_COLUMNS: { title: string; dataIndex: string }[] = [
   { title: '店铺名称', dataIndex: 'shopName' },
   { title: '旺店通店铺名称', dataIndex: 'wdtName' },
   { title: '别名', dataIndex: 'otherName' },
+  { title: '团队', dataIndex: 'team' },
   { title: '渠道', dataIndex: 'channel' },
   { title: '平台', dataIndex: 'platform' },
   { title: '组织', dataIndex: 'org' },
   { title: '成本取值组织', dataIndex: 'unitCostOrg' },
-  { title: '团队', dataIndex: 'team' },
   { title: '负责人', dataIndex: 'salesman' },
   { title: '是否参与汇总', dataIndex: 'needSummary' },
   { title: '是否仅退款', dataIndex: 'needRefund' },
@@ -187,6 +187,20 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
       value: name,
     }));
   }, [dataSource]);
+  // 自动生成团队筛选选项
+  const teamFilters = React.useMemo(() => {
+    if (!dataSource.length) return [];
+
+    const uniqueTeams = Array.from(
+      new Set(dataSource.filter((item) => item.team).map((item) => item.team)),
+    );
+
+    return uniqueTeams.map((team) => ({
+      text: team,
+      value: team,
+    }));
+  }, [dataSource]);
+
   // 自动生成渠道筛选选项
   const channelFilters = React.useMemo(() => {
     if (!dataSource.length) return [];
@@ -273,6 +287,14 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
       key: 'otherName',
     },
     {
+      title: '团队',
+      dataIndex: 'team',
+      key: 'team',
+      filters: teamFilters,
+      onFilter: (value: string, record: { team: string | string[] }) => record.team === value,
+      filterSearch: true,
+    },
+    {
       title: '渠道',
       dataIndex: 'channel',
       key: 'channel',
@@ -305,12 +327,6 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
       onFilter: (value: string, record: { unitCostOrg: string | string[] }) =>
         record.unitCostOrg === value,
       filterSearch: true,
-    },
-    {
-      title: '团队',
-      dataIndex: 'team',
-      key: 'team',
-      hidden: true,
     },
     {
       title: '负责人_',
@@ -471,6 +487,19 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
             name="otherName"
           >
             <Input placeholder="请输入别名" />
+          </Form.Item>
+          <Form.Item<any>
+            label="团队"
+            name="team"
+          >
+            <AutoComplete
+              placeholder="请选择或输入团队"
+              allowClear
+              options={teamFilters.map((f) => ({ value: f.value, label: f.text }))}
+              filterOption={(input, option) =>
+                String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())
+              }
+            />
           </Form.Item>
           <Form.Item<any>
             label="渠道"
