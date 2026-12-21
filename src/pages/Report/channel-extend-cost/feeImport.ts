@@ -40,7 +40,7 @@ import {
  *       小红书 / 快手：费用统计 分类 / 管报名称；
  *       微信 / 微盟：费用统计 费用分类 / 分类；
  *       平台推广费区块：一级「推广费用」，二级「站内推广费用名称」；
- *   - 各明细金额按带符号净额汇总到 平台+店铺+一级+二级，最后取绝对值（费用正数）回填。
+ *   - 各明细按带符号净额汇总到 平台+店铺+一级+二级，并取反为费用口径（正常费用为正，退款/冲减为负）回填。
  */
 
 export interface FeeGroupSourceRecord {
@@ -85,6 +85,12 @@ function tmallSourceKind(rawChannel?: string | null): 'zfb' | 'tm' {
   if (c === '支付宝' || c === 'zfb') return 'zfb';
   return 'tm';
 }
+
+/**
+ * 费用表金额口径：渠道净额（收入为正、支出为负）取反。
+ * 正常费用支出为正数，退款/退款退费等冲减项为负数，费用表允许正有负。
+ */
+const feeReportAmountOfNet = (netAmount: number) => -netAmount;
 
 /** 拉取某月渠道推广费用出现的店铺账单行（/group/page，分页拉全） */
 export async function fetchFeeGroupPageRows(yearMonth: string): Promise<any[]> {
@@ -317,7 +323,7 @@ export async function collectAndSubmitFeeRows(args: {
                     shopId,
                     r.feeType,
                     r.category,
-                    (r.totalIncome || 0) + (r.totalExpense || 0),
+                    feeReportAmountOfNet((r.totalIncome || 0) + (r.totalExpense || 0)),
                     r.businessDesc || r.category,
                   );
                 });
@@ -330,7 +336,7 @@ export async function collectAndSubmitFeeRows(args: {
                     shopId,
                     r.feeType,
                     r.category,
-                    (r.totalIncome || 0) + (r.totalExpense || 0),
+                    feeReportAmountOfNet((r.totalIncome || 0) + (r.totalExpense || 0)),
                     r.businessDesc || r.remark || r.category,
                   );
                 });
@@ -373,7 +379,7 @@ export async function collectAndSubmitFeeRows(args: {
                 shopId,
                 r.feeMajorCategory,
                 r.feeCategory,
-                r.calculate || 0,
+                feeReportAmountOfNet(r.calculate || 0),
                 r.businessDesc,
               );
             });
@@ -398,7 +404,14 @@ export async function collectAndSubmitFeeRows(args: {
               summaryRow,
             });
             rows.forEach((r) => {
-              addSigned(platform, shopId, r.category, r.mgmtName, r.amount || 0, r.desc);
+              addSigned(
+                platform,
+                shopId,
+                r.category,
+                r.mgmtName,
+                feeReportAmountOfNet(r.amount || 0),
+                r.desc,
+              );
             });
           }
         } catch (e) {
@@ -427,7 +440,9 @@ export async function collectAndSubmitFeeRows(args: {
             });
             stat.jd1Category.rows.forEach((r) => {
               if (typeof r.amount !== 'number' || !Number.isFinite(r.amount)) return;
-              addSigned(platform, shopId, r.major, r.category, r.amount, r.desc);
+              // 京东钱包支出分类(jd2)金额本身为正费用口径；账单收支(jd1)为净额，需取反
+              const amount = r.source === 'jd2' ? r.amount : feeReportAmountOfNet(r.amount);
+              addSigned(platform, shopId, r.major, r.category, amount, r.desc);
             });
           }
         } catch (e) {
@@ -453,7 +468,7 @@ export async function collectAndSubmitFeeRows(args: {
                 shopId,
                 r.category,
                 r.name,
-                (r.income || 0) + (r.expense || 0),
+                feeReportAmountOfNet((r.income || 0) + (r.expense || 0)),
                 r.businessDesc || r.name,
               );
             });
@@ -481,7 +496,7 @@ export async function collectAndSubmitFeeRows(args: {
                 shopId,
                 r.category,
                 r.name,
-                (r.income || 0) + (r.expense || 0),
+                feeReportAmountOfNet((r.income || 0) + (r.expense || 0)),
                 r.businessDesc || r.name,
               );
             });
@@ -504,7 +519,14 @@ export async function collectAndSubmitFeeRows(args: {
               shopName: group.shopName,
             });
             stat.rows.forEach((r) => {
-              addSigned(platform, shopId, r.expenseCategory, r.category, r.amount || 0, r.businessDesc || r.businessType);
+              addSigned(
+                platform,
+                shopId,
+                r.expenseCategory,
+                r.category,
+                feeReportAmountOfNet(r.amount || 0),
+                r.businessDesc || r.businessType,
+              );
             });
           }
         } catch (e) {
@@ -525,7 +547,14 @@ export async function collectAndSubmitFeeRows(args: {
               shopName: group.shopName,
             });
             stat.rows.forEach((r) => {
-              addSigned(platform, shopId, r.expenseCategory, r.category, r.amount || 0, r.businessDesc || r.businessType);
+              addSigned(
+                platform,
+                shopId,
+                r.expenseCategory,
+                r.category,
+                feeReportAmountOfNet(r.amount || 0),
+                r.businessDesc || r.businessType,
+              );
             });
           }
         } catch (e) {
@@ -556,7 +585,9 @@ export async function collectAndSubmitFeeRows(args: {
 
   const rows: FinanceFeeReportImportItem[] = [];
   accMap.forEach((acc) => {
-    const inclusive = Math.round((Math.abs(acc.amount) + Number.EPSILON) * 100) / 100;
+    // 保留正负号：正常费用为正，退款/退费冲减等为负
+    const inclusive =
+      Math.round((acc.amount + Math.sign(acc.amount) * Number.EPSILON) * 100) / 100;
     if (!Number.isFinite(inclusive) || inclusive === 0) return;
     rows.push({
       platform: acc.platform,

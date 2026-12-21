@@ -132,6 +132,11 @@ export interface JdCategoryRow {
   desc: string;
   /** 金额（来源按 source；未命中时为 undefined，展示 '-'） */
   amount: number | undefined;
+  /**
+   * 数据来源：jd2 = 钱包支出分类统计（金额本身为正数费用口径）；
+   * jd1 = 账单收支计算列表（收入正/支出负的净额）
+   */
+  source?: 'jd2' | 'jd1';
 }
 
 /** 费用分类统计 表格视图（含 rowSpan 元信息，与 jd/index.tsx 的 jd1CategoryTable 一致） */
@@ -166,7 +171,8 @@ export function buildJdCategoryTable(args: {
   // 1) 先按固定映射拼出所有候选行（含金额）；source/sumDescs 逻辑同弹窗
   const candidateRows: JdCategoryRow[] = SORTED_JD1_CATEGORY_MAPPING.map((m) => {
     let amount: number | undefined;
-    if (jdCategorySourceOf(m, shopId) === 'jd2') {
+    const source = jdCategorySourceOf(m, shopId);
+    if (source === 'jd2') {
       const jd2Row = pivotedJd2[0];
       amount = jd2Row && typeof jd2Row[m.desc] === 'number' ? jd2Row[m.desc] : undefined;
     } else if (m.sumDescs && m.sumDescs.length > 0) {
@@ -179,7 +185,13 @@ export function buildJdCategoryTable(args: {
     } else {
       amount = jd1Columns.includes(m.desc) ? jd1SummaryRow[m.desc] : undefined;
     }
-    return { major: m.major, category: m.category, desc: m.desc, amount };
+    return {
+      major: m.major,
+      category: m.category,
+      desc: m.desc,
+      amount,
+      source: source === 'jd2' ? 'jd2' : 'jd1',
+    };
   });
 
   // 兜底：数据里出现但映射清单之外的业务描述 → 追加到末尾，归类为「空-空-该业务描述」
@@ -196,6 +208,7 @@ export function buildJdCategoryTable(args: {
       category: custom ? custom.secondLevel : '',
       desc,
       amount: jd1SummaryRow[desc],
+      source: 'jd1',
     });
   });
 
