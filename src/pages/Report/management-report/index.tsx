@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Button, DatePicker, Select, Space, Table, message } from 'antd';
+import { Button, DatePicker, Modal, Select, Space, Table, message } from 'antd';
 import { SearchOutlined, DownloadOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import ExcelJS from 'exceljs';
+import { saveAs } from 'file-saver';
 import ManagementReportApi, {
   type ManagementReportQueryReq,
   type FinanceGoodsSalesSummaryAllCostVo,
@@ -133,16 +134,20 @@ const MR_TYPE_LABELS: Record<number, string> = {
   11: '沃尔玛山姆',
   12: '线下(U9)',
   13: '京东1号店',
+  14: '私域项目组',
 };
 
 const ManagementReportTab: React.FC = () => {
   // 数据类型：1-线上 2-线下 3-沃尔玛 4-京东自营 5-天猫超市 6-天猫闪购
-  // 7-招行内购 8-宁波银行 9-天猫国际 10-亚马逊 11-沃尔玛山姆 12-线下(U9) 13-京东1号店
+  // 7-招行内购 8-宁波银行 9-天猫国际 10-亚马逊 11-沃尔玛山姆 12-线下(U9) 13-京东1号店 14-私域项目组
   const [mrType, setMrType] = useState<number>(1);
   // 销售月份（单月选择，起止都用同一个值）
   const [mrStartMonth, setMrStartMonth] = useState<Dayjs | null>(dayjs().subtract(1, 'month'));
   const [mrEndMonth, setMrEndMonth] = useState<Dayjs | null>(dayjs().subtract(1, 'month'));
   const [mrLoading, setMrLoading] = useState(false);
+  const [incomeDetailDownloading, setIncomeDetailDownloading] = useState(false);
+  const [incomeDetailModalOpen, setIncomeDetailModalOpen] = useState(false);
+  const [incomeDetailMonth, setIncomeDetailMonth] = useState<Dayjs | null>(mrStartMonth);
   const [mrOnlineList, setMrOnlineList] = useState<FinanceGoodsSalesSummaryAllCostVo[]>([]);
   const [mrOfflineList, setMrOfflineList] = useState<SalesOutDetailsCostVo[]>([]);
   const [mrWalmartList, setMrWalmartList] = useState<WalmartRebateQueryVo[]>([]);
@@ -160,7 +165,7 @@ const ManagementReportTab: React.FC = () => {
   // 沃尔玛山姆（type=11）：明细表 + 利润表
   const [mrWalmartDetailList, setMrWalmartDetailList] = useState<WalmartDetailVo[]>([]);
   const [mrWalmartProfitList, setMrWalmartProfitList] = useState<WalmartProfitVo[]>([]);
-  // 线下（type=12，U9 应收单）：智创 + 瑞驰合并返回
+  // 线下（type=12，U9 应收单）：智创 + 瑞驰合并返回；私域项目组（type=14）复用同一字段 offlineU9List
   const [mrOfflineU9List, setMrOfflineU9List] = useState<JdSalesCostVo[]>([]);
   // 明细表筛选：渠道 / 单据类型
   const [walmartChannelFilter, setWalmartChannelFilter] = useState<string | undefined>(undefined);
@@ -197,9 +202,15 @@ const ManagementReportTab: React.FC = () => {
   // 京东自营 / 天猫超市 / 天猫国际 / 亚马逊 / 京东1号店：是否展示费用相关区域
   const isFeeType = mrType === 4 || mrType === 5 || mrType === 9 || mrType === 10 || mrType === 13;
   const feeTypeLabel = MR_TYPE_LABELS[mrType] || '京东自营';
-  // U9 应收单相关类型（4-京东自营 9-天猫国际 10-亚马逊 12-线下U9 13-京东1号店）：展示上传按钮
+  // U9 应收单相关类型（4-京东自营 9-天猫国际 10-亚马逊 12-线下U9 13-京东1号店 14-私域项目组）：展示上传按钮
   // 上传接口已改为按「组织」上传，一次上传会自动拆成各渠道，所以这几个类型下都能进入同一个上传弹窗
-  const isU9Type = mrType === 4 || mrType === 9 || mrType === 10 || mrType === 12 || mrType === 13;
+  const isU9Type =
+    mrType === 4 ||
+    mrType === 9 ||
+    mrType === 10 ||
+    mrType === 12 ||
+    mrType === 13 ||
+    mrType === 14;
 
   // 京东自营表格数据：
   // 与「京东自营9月份数据.xlsx」保持一致——费用子类不再单独占行，
@@ -265,7 +276,7 @@ const ManagementReportTab: React.FC = () => {
         // 沃尔玛山姆（type=11）：明细表 + 利润表
         setMrWalmartDetailList(data.walmartDetailList || []);
         setMrWalmartProfitList(data.walmartProfitList || []);
-        // 线下（type=12，U9 应收单）
+        // 线下（type=12，U9 应收单） / 私域项目组（type=14）
         setMrOfflineU9List(data.offlineU9List || []);
         message.success('查询成功');
       } else if (res.code === 500) {
@@ -787,6 +798,22 @@ const ManagementReportTab: React.FC = () => {
     },
     SALESMAN_COLUMN,
     SALES_CHANNEL_COLUMN,
+    ...mrJdSaleColumns.slice(2),
+  ];
+
+  // 管报数据查询 - 私域项目组表格列（type=14）
+  // 字段同京东系销售列（含商家编码），仅额外插入「核算组织」（恒为智创）；
+  // salesman / channel 仅线下 type=12 有值，私域项目组恒为 null，不展示这两列
+  const mrPrivateGroupColumns = [
+    ...mrJdSaleColumns.slice(0, 2),
+    {
+      title: '核算组织',
+      dataIndex: 'org',
+      key: 'org',
+      width: 100,
+      fixed: 'left' as const,
+      render: (v?: string | null) => v || '智创',
+    },
     ...mrJdSaleColumns.slice(2),
   ];
 
@@ -1480,6 +1507,10 @@ const ManagementReportTab: React.FC = () => {
       // 线下（U9 应收单）：导出当月全量（不套用页面上的组织筛选），列带核算组织 / 业务员 / 渠道 / 商家编码
       dataList = mrOfflineU9Full;
       columns = mrOfflineU9Columns;
+    } else if (mrType === 14) {
+      // 私域项目组（U9 应收单单独上传）：列带核算组织（恒为智创），无业务员 / 渠道列
+      dataList = mrOfflineU9List;
+      columns = mrPrivateGroupColumns;
     }
 
     if (!dataList.length) {
@@ -1554,6 +1585,56 @@ const ManagementReportTab: React.FC = () => {
     }
   };
 
+  // 打开发布收入明细汇总的月份选择弹窗（默认带入页面当前销售月份）
+  const openIncomeDetailModal = () => {
+    setIncomeDetailMonth(mrStartMonth || dayjs().subtract(1, 'month'));
+    setIncomeDetailModalOpen(true);
+  };
+
+  // 管报数据查询 - 下载收入明细汇总（后端按大管报同源口径整合全部数据类型）
+  const handleIncomeDetailDownload = async () => {
+    if (incomeDetailDownloading) return;
+    if (!incomeDetailMonth) {
+      message.error('请选择销售月份');
+      return;
+    }
+    const monthLabel = incomeDetailMonth.format('YYYY-MM');
+    const key = 'export-management-report-income-detail';
+    setIncomeDetailDownloading(true);
+    message.loading({ content: '正在导出收入明细汇总...', key, duration: 0 });
+    try {
+      const payload: any = await ManagementReportApi.downloadIncomeDetailSummary(monthLabel);
+      if (!(payload instanceof Blob)) {
+        const reason = payload?.code === -1 ? '请求超时或网络中断' : payload?.msg || '导出失败';
+        message.destroy(key);
+        message.error(`导出失败：${reason}`);
+        return;
+      }
+      if (payload.type && payload.type.includes('json')) {
+        try {
+          const json = JSON.parse(await payload.text());
+          if (json && json.code && json.code !== 200) {
+            message.destroy(key);
+            message.error(`导出失败：${json.msg || '导出失败'}`);
+            return;
+          }
+        } catch {
+          // 按正常文件处理
+        }
+      }
+      saveAs(payload, `收入明细汇总_${monthLabel}.xlsx`);
+      message.destroy(key);
+      message.success('下载成功');
+      setIncomeDetailModalOpen(false);
+    } catch (error) {
+      console.error('下载收入明细汇总失败:', error);
+      message.destroy(key);
+      message.error('下载收入明细汇总失败');
+    } finally {
+      setIncomeDetailDownloading(false);
+    }
+  };
+
   return (
     <>
       {/* 搜索栏 */}
@@ -1594,6 +1675,7 @@ const ManagementReportTab: React.FC = () => {
                 { label: '沃尔玛山姆', value: 11 },
                 { label: '线下(U9)', value: 12 },
                 { label: '京东1号店', value: 13 },
+                { label: '私域项目组', value: 14 },
               ]}
             />
           </div>
@@ -1635,6 +1717,14 @@ const ManagementReportTab: React.FC = () => {
                 onClick={handleMrDownload}
               >
                 下载
+              </Button>
+              <Button
+                type="primary"
+                className="excel-export-btn"
+                icon={<DownloadOutlined />}
+                onClick={openIncomeDetailModal}
+              >
+                下载收入明细汇总
               </Button>
               <Button onClick={handleMrReset}>重置</Button>
               {/* 京东自营 / 天猫国际 / 亚马逊 共用 U9 应收单上传；天猫超市单独上传账单 */}
@@ -1838,6 +1928,29 @@ const ManagementReportTab: React.FC = () => {
           />
         </div>
       )}
+      {/* 私域项目组（type=14，U9 应收单单独上传）：字段同线下 U9，核算组织恒为智创，无业务员 / 渠道列 */}
+      {mrType === 14 && (
+        <div>
+          <div style={{ fontWeight: 600, marginBottom: 8 }}>
+            私域项目组（U9 应收单，共 {mrOfflineU9List.length} 行）
+          </div>
+          <Table
+            columns={mrPrivateGroupColumns}
+            dataSource={mrOfflineU9List}
+            rowKey={(_record, index) => `private-group-u9-${index ?? 0}`}
+            loading={mrLoading}
+            size="small"
+            scroll={{ x: 2400 }}
+            pagination={{
+              showSizeChanger: true,
+              showQuickJumper: true,
+              pageSizeOptions: [10, 20, 50, 100],
+              showTotal: (total) => `共 ${total} 条记录`,
+            }}
+            locale={{ emptyText: '先点击查询' }}
+          />
+        </div>
+      )}
 
       {/* 沃尔玛山姆（type=11）：利润表 + 明细表 */}
       {isWalmartSamType && (
@@ -1917,6 +2030,40 @@ const ManagementReportTab: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* 下载收入明细汇总：选择月份 */}
+      <Modal
+        title="下载收入明细汇总"
+        open={incomeDetailModalOpen}
+        onCancel={() => {
+          if (!incomeDetailDownloading) setIncomeDetailModalOpen(false);
+        }}
+        onOk={handleIncomeDetailDownload}
+        okText={incomeDetailDownloading ? '导出中...' : '下载 Excel'}
+        cancelText="取消"
+        confirmLoading={incomeDetailDownloading}
+        maskClosable={!incomeDetailDownloading}
+        closable={!incomeDetailDownloading}
+        destroyOnClose
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <span style={{ fontSize: 12, color: '#666' }}>
+            销售月份 <span style={{ color: 'red' }}>*</span>
+          </span>
+          <DatePicker.MonthPicker
+            style={{ width: 200 }}
+            value={incomeDetailMonth}
+            onChange={(date) => setIncomeDetailMonth(date)}
+            format="YYYY-MM"
+            placeholder="请选择月份"
+            allowClear={false}
+            disabled={incomeDetailDownloading}
+          />
+          <span style={{ fontSize: 12, color: '#999' }}>
+            将导出所选月份的大管报同源收入明细汇总（排除线下出库和沃尔玛，含线下 U9 与沃尔玛山姆）。
+          </span>
+        </div>
+      </Modal>
     </>
   );
 };

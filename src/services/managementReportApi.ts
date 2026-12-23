@@ -6,7 +6,8 @@ import { EXPORT_TIMEOUT, HEAVY_TASK_TIMEOUT } from './timeouts';
 // 统一 OMS 服务 request 实例：本文件所有接口（管报 / 各渠道月账单 / 各渠道上传账单等）
 // 都挂在同一个 OMS 服务上，共用这一个实例，路由在各方法里写完整（含 /management-report、/finance 前缀）。
 // 地址不再写死：由 apiTarget.ts 统一管理，支持运行时切换（见该文件顶部说明）。
-// 默认生产；本地联调控制台执行：window.__api.set('local1' | 'local2')
+// 开发环境默认连本机后端 http://localhost:8085/oms（生产构建固定走生产）；
+// 本地联调控制台执行：window.__api.set('local' | 'local1' | 'local2' | 'prod')
 // 基础超时保持 60 秒（普通查询不能拖得太久）；
 // 导出 / 下载 / 导出前全量取数类方法单独放宽（见各方法内 timeout）。
 const omsRequest = createRequest(() => getOmsBaseUrl(), {
@@ -49,12 +50,121 @@ export interface ManagementReportQueryReq {
    * 数据类型：1-线上 2-线下 3-沃尔玛 4-京东自营 5-天猫超市 6-天猫闪购
    * 7-招行内购 8-宁波银行 9-天猫国际 10-亚马逊 11-沃尔玛山姆 12-线下(U9 应收单)
    * 13-京东1号店（返回 jdList + feeList，与 type=4 同结构）
+   * 14-私域项目组（U9 应收单单独上传，核算组织固定智创，返回 offlineU9List，字段同 type=12）
    * 注：type=6 必须整月查询（startDate 为当月 1 号、endDate 为当月最后一天）；
    * type=9/10 返回 jdList + feeList（费用存 finance_report_other_fee type=9/10），type=7/8 返回 zhaohangList / ningboList；
    * type=11 返回 walmartDetailList（明细表）+ walmartProfitList（利润表）；
    * type=12 返回 offlineU9List（智创 + 瑞驰合并，按立账日期过滤），与 type=2 线下是两套数据源
    */
   type?: number;
+  [property: string]: any;
+}
+
+/**
+ * 月度汇总及利润表数据准备情况
+ */
+export interface ManagementReportPrepareStatusVo {
+  yearMonth: string;
+  feeReport: {
+    ready: boolean;
+    count: number;
+    detailCount?: number;
+    otherFeeCount?: number;
+  };
+  shopBill: {
+    ready: boolean;
+    count: number;
+    incomeCount: number;
+    refundCount: number;
+  };
+  financeCost: {
+    ready: boolean;
+    count: number;
+  };
+  manualData: Array<{
+    dataType: string;
+    ready: boolean;
+    count: number;
+  }>;
+  reportTypes: Array<{
+    type: number;
+    name: string;
+    ready: boolean;
+    count: number;
+    error?: boolean;
+  }>;
+}
+
+/**
+ * 管报费用计算报表请求
+ */
+export interface ManagementReportCalcReportReq {
+  /** 年月，格式 yyyy-MM */
+  yearMonth: string;
+}
+
+/**
+ * 管报费用计算报表行（A~AC 列）
+ */
+export interface ManagementReportCalcRowVo {
+  /** A 期间（yyyy-MM） */
+  period?: string;
+  /** B 团队 */
+  teamName?: string;
+  /** C 店铺 */
+  shopName?: string;
+  /** D 销售收款 */
+  salesIncome?: number | null;
+  /** E 含税收入 */
+  taxIncludedIncome?: number | null;
+  /** F 未税收入 */
+  untaxedIncome?: number | null;
+  /** G 内部转移成本 */
+  internalTransferCost?: number | null;
+  /** H 外部采购成本 */
+  externalPurchaseCost?: number | null;
+  /** I 毛利 */
+  grossProfit?: number | null;
+  /** J 毛利率 */
+  grossProfitRate?: number | null;
+  /** K 营业税金及附加 */
+  businessTaxAndSurcharge?: number | null;
+  /** L 物流成本 */
+  logisticsCost?: number | null;
+  /** M 仓储损耗包材 */
+  warehouseLossPackagingCost?: number | null;
+  /** N 平台费用 */
+  platformFee?: number | null;
+  /** O 渠道站内营销费用 */
+  channelOnsiteMarketingFee?: number | null;
+  /** P 渠道站外营销费用 */
+  channelOffsiteMarketingFee?: number | null;
+  /** Q 渠道人工 */
+  channelLaborCost?: number | null;
+  /** R 渠道其他费用 */
+  channelOtherFee?: number | null;
+  /** S 费用总计 */
+  totalFee?: number | null;
+  /** T 费用占比 */
+  feeRatio?: number | null;
+  /** U 渠道净利 */
+  channelNetProfit?: number | null;
+  /** V 净利率 */
+  netProfitRate?: number | null;
+  /** W 考核成本调整 */
+  assessmentCostAdjustment?: number | null;
+  /** X 考核渠道营销费用调整 */
+  assessmentChannelMarketingAdjustment?: number | null;
+  /** Y 考核其他调整 */
+  assessmentOtherAdjustment?: number | null;
+  /** Z 考核净利 */
+  assessmentNetProfit?: number | null;
+  /** AA 考核净利率 */
+  assessmentNetProfitRate?: number | null;
+  /** AB 净毛利额 */
+  netGrossProfit?: number | null;
+  /** AC 净毛利率 */
+  netGrossProfitRate?: number | null;
   [property: string]: any;
 }
 
@@ -344,6 +454,11 @@ export interface U9ReceivableUploadReq {
    */
   month?: string;
   /**
+   * 目标渠道（可选，走 query）：仅特殊渠道传，如「私域项目组」。
+   * 传了之后整份文件所有有效行强制归入该渠道，不走自动拆分；不传则保持原自动拆分逻辑。
+   */
+  channel?: U9ReceivableForceChannel | string;
+  /**
    * U9 应收单（ARBillHead 导出）文件（xlsx / xls）
    */
   file: File;
@@ -355,6 +470,13 @@ export interface U9ReceivableUploadReq {
  */
 export const U9_RECEIVABLE_ORGS = ['智创', '瑞驰'] as const;
 export type U9ReceivableOrg = (typeof U9_RECEIVABLE_ORGS)[number];
+
+/**
+ * 可用 channel 参数强制指定的特殊渠道（不走自动拆分）
+ * 私域项目组：核算组织固定智创，整份文件强制归入该渠道
+ */
+export const U9_RECEIVABLE_FORCE_CHANNELS = ['私域项目组'] as const;
+export type U9ReceivableForceChannel = (typeof U9_RECEIVABLE_FORCE_CHANNELS)[number];
 
 /**
  * 上传 U9 应收单返回：各渠道入库行数统计
@@ -740,7 +862,8 @@ export interface ManagementReportQueryVo {
    */
   walmartProfitList?: WalmartProfitVo[];
   /**
-   * 线下（type=12，U9 应收单）：智创 + 瑞驰合并返回，字段同 jdList，可用每行 org 区分组织
+   * 线下（type=12，U9 应收单）：智创 + 瑞驰合并返回，字段同 jdList，可用每行 org 区分组织；
+   * 私域项目组（type=14）也复用该字段返回（org 恒为智创）
    */
   offlineU9List?: JdSalesCostVo[];
   [property: string]: any;
@@ -1342,6 +1465,32 @@ function appendBalanceFields(formData: FormData, data: BillBalanceFields) {
  * 报表 API（管报数据 + 各渠道月账单）
  */
 export class ManagementReportApi {
+  /**
+   * 月度汇总及利润表 - 数据准备情况
+   * GET /oms/management-report/calc/prepare-status?yearMonth=yyyy-MM
+   */
+  static async getCalcPrepareStatus(
+    yearMonth: string,
+  ): Promise<ResponseData<ManagementReportPrepareStatusVo>> {
+    return omsRequest.get('/management-report/calc/prepare-status', {
+      params: { yearMonth },
+      showErrorMessage: false,
+    });
+  }
+
+  /* ---- 月度汇总及利润表（大管报计算） ---- */
+  /**
+   * 生成管报费用计算报表
+   * POST /oms/management-report/calc
+   */
+  static async calcReport(
+    params: ManagementReportCalcReportReq,
+  ): Promise<ResponseData<ManagementReportCalcRowVo[]>> {
+    return omsRequest.post('/management-report/calc', params, {
+      timeout: HEAVY_TASK_TIMEOUT,
+    });
+  }
+
   /* ---- 管报数据查询 ---- */
   static async query(
     params: ManagementReportQueryReq,
@@ -1353,6 +1502,21 @@ export class ManagementReportApi {
     });
   }
 
+  /**
+   * 管报数据查询 - 下载收入明细汇总（整合大管报同源数据）
+   * GET /oms/management-report/income-detail/download?yearMonth=yyyy-MM
+   */
+  static async downloadIncomeDetailSummary(yearMonth: string): Promise<Blob> {
+    const resp = await omsRequest.get('/management-report/income-detail/download', {
+      params: { yearMonth },
+      responseType: 'blob',
+      showLoading: false,
+      showErrorMessage: false,
+      timeout: EXPORT_TIMEOUT,
+    });
+    return resp as unknown as Blob;
+  }
+
   /* ---- U9 应收单（按核算组织上传：智创 / 瑞驰） ---- */
   /**
    * 上传 U9 应收单原始数据（按组织）
@@ -1361,6 +1525,7 @@ export class ManagementReportApi {
    * - org / month 走 **query**（axios params 会自动 URL 编码），file 走 multipart body。
    *   ⚠️ org 不要放表单字段：中文按 multipart 提交时会被部分客户端按 GBK 编码，后端收到乱码直接 400。
    * - 后端按组织接收后自动拆渠道（京东自营 / 亚马逊 / 天猫国际 / 线下），每个渠道按「组织 + 渠道 + 月份」整月覆盖。
+   * - channel=私域项目组 时：org 固定智创，整份文件强制归入私域项目组（不做自动拆分）。
    * - 返回各渠道入库行数统计，如 { "京东自营": 127, "线下": 2705 }（不再是列表）。
    */
   static async uploadU9Receivable(
@@ -1372,6 +1537,7 @@ export class ManagementReportApi {
       params: {
         org: data.org,
         month: data.month,
+        channel: data.channel,
       },
       headers: { 'Content-Type': 'multipart/form-data' },
       // 解析 + 成本匹配可能较慢（600KB / 5000+ 行），单独放宽超时

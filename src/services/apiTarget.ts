@@ -2,14 +2,15 @@
  * OMS 接口地址集中配置 / 运行时切换
  *
  * 用法：
- * 1. 默认地址：改下面 DEFAULT_API_TARGET（prod / local1 / local2）。
+ * 1. 默认地址：改下面 DEFAULT_API_TARGET（开发环境默认 local=本机后端，生产构建固定 prod）。
  * 2. 运行时切换（推荐，不用重启 dev server）：
+ *      window.__api.set('local')    // 切到本机后端 http://localhost:8085/oms
  *      window.__api.set('local1')   // 切到本地接口1
  *      window.__api.set('local2')   // 切到本地接口2
  *      window.__api.set('prod')     // 切回生产
  *      window.__api.get()           // 查看当前目标
  *      window.__api.urls            // 查看所有地址
- *   切换后页面会自动刷新，选择会记在 localStorage（key: oms_api_target_v2）。
+ *   切换后页面会自动刷新，选择会记在 localStorage（key: oms_api_target_v3）。
  * 3. 取消本地覆盖：
  *      window.__api.reset()         // 清除 localStorage，回到 DEFAULT_API_TARGET
  *
@@ -17,26 +18,29 @@
  * 都会跟随这里切换；提交代码时默认值保持 prod 即可，无需再改文件。
  */
 
-export type ApiTarget = 'prod' | 'local1' | 'local2';
+export type ApiTarget = 'prod' | 'local' | 'local1' | 'local2';
 
-/** 默认接口目标（提交代码时保持 'prod'） */
-const DEFAULT_API_TARGET: ApiTarget = 'prod';
+/** 默认接口目标：生产构建固定 prod；本地开发（dev）默认连本机后端 local */
+const DEFAULT_API_TARGET: ApiTarget =
+  process.env.NODE_ENV === 'production' ? 'prod' : 'local';
 
 /** 各环境接口地址：新增环境只需在这里加一行 */
 export const API_BASE_URLS: Record<ApiTarget, string> = {
   // 生产
   prod: `${process.env.BASE_URL}`,
+  // 本机后端（Spring Boot 默认 8085，`--spring.profiles.active=test`）
+  local: 'http://localhost:8085/oms',
   // 本地接口1
   local1: 'http://12.18.1.36:8085/oms',
   // 本地接口2
   local2: 'http://10.162.250.19:8085/oms',
 };
 
-// v2：统一改回线上后更换 key，让此前保存的本地接口选择自动失效
-export const API_TARGET_STORAGE_KEY = 'oms_api_target_v2';
+// v3：默认改为开发环境连 local，更换 key 让此前保存的本地接口选择自动失效
+export const API_TARGET_STORAGE_KEY = 'oms_api_target_v3';
 
 const isApiTarget = (value: unknown): value is ApiTarget =>
-  value === 'prod' || value === 'local1' || value === 'local2';
+  value === 'prod' || value === 'local' || value === 'local1' || value === 'local2';
 
 const readStoredTarget = (): ApiTarget | null => {
   // 生产构建强制使用 BASE_URL，忽略本地运行时的选择，避免误连本地地址
@@ -110,6 +114,6 @@ if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   };
   console.log(
     `[api] 当前接口：${currentTarget} -> ${API_BASE_URLS[currentTarget]}\n` +
-      `[api] 切换：window.__api.set('local1' | 'local2' | 'prod')`,
+      `[api] 切换：window.__api.set('local' | 'local1' | 'local2' | 'prod')`,
   );
 }

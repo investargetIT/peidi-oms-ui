@@ -6,13 +6,20 @@ import ManagementReportTab from './management-report';
 import CostTab from './cost';
 import ChannelExtendCostTab from './channel-extend-cost';
 import ChannelBillsTab from './channel-bills';
+import MonthlySummaryProfitTab from './monthly-summary-profit';
 import { UploadTaskProvider } from './channel-bills/common/uploadTaskStore';
 import UploadTaskDrawer from './channel-bills/common/UploadTaskDrawer';
 
 const TAB_KEY = 'report_active_tab';
 
 /** 报表页支持的 tab（URL 上的 ?tab= 只认这几个值） */
-const REPORT_TAB_KEYS = ['management-report', 'cost', 'channel-bills', 'channel-extend-cost'];
+const REPORT_TAB_KEYS = [
+  'management-report',
+  'cost',
+  'channel-bills',
+  'channel-extend-cost',
+  'monthly-summary-profit',
+];
 
 /**
  * 读 URL 上的 ?tab= / ?merchantCode=
@@ -56,6 +63,7 @@ const Report: React.FC = () => {
     { key: 'cost', label: '成本核算' },
     { key: 'channel-bills', label: '各渠道月账单' },
     { key: 'channel-extend-cost', label: '渠道推广费用' },
+    { key: 'monthly-summary-profit', label: '月度汇总及利润表' },
   ];
 
   const renderTabContent = () => {
@@ -73,6 +81,8 @@ const Report: React.FC = () => {
         );
       case 'channel-extend-cost':
         return <ChannelExtendCostTab />;
+      case 'monthly-summary-profit':
+        return <MonthlySummaryProfitTab />;
       case 'channel-bills':
         return <ChannelBillsTab />;
       default:
