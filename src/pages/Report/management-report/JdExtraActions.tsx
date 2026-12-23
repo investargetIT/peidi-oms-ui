@@ -16,6 +16,7 @@ import { EditOutlined, UploadOutlined } from '@ant-design/icons';
 import type { TableColumnsType, UploadProps } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import ManagementReportApi, {
+  U9_RECEIVABLE_FORCE_CHANNELS,
   U9_RECEIVABLE_ORGS,
   type JdFeeVo,
   type SalesmanChannelUploadResult,
@@ -24,6 +25,8 @@ import ManagementReportApi, {
 } from '@/services/managementReportApi';
 
 const DEFAULT_U9_ORG: U9ReceivableOrg = '智创';
+/** 私域项目组：强制归入的特殊渠道（不走自动拆分），核算组织固定智创 */
+const PRIVATE_GROUP_CHANNEL = U9_RECEIVABLE_FORCE_CHANNELS[0];
 const FEE_CATEGORIES = ['快递费', '推广费用', '平台费用', '公共费用分摊'];
 // 费用 / 管报数据类型统一用数字（4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 13-京东1号店）
 const FEE_TYPE_OPTIONS = [
@@ -75,13 +78,16 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
   const keyRef = useRef(0);
   const nextKey = (prefix: string) => `${prefix}-${Date.now()}-${keyRef.current++}`;
 
-  // 4/9/10/12/13 → 上传 U9 应收单（按组织上传，自动拆渠道）；4/5/9/10/13 → 费用录入
+  // 4/9/10/12/13/14 → 上传 U9 应收单（按组织上传，自动拆渠道；14 私域项目组强制归入该渠道）；4/5/9/10/13 → 费用录入
   const isU9Type =
     reportType === 4 ||
     reportType === 9 ||
     reportType === 10 ||
     reportType === 12 ||
-    reportType === 13;
+    reportType === 13 ||
+    reportType === 14;
+  // 14 私域项目组：单独上传私域项目组应收单，org 固定智创 + channel=私域项目组
+  const isPrivateGroupType = reportType === 14;
   const isFeeType =
     reportType === 4 ||
     reportType === 5 ||
@@ -126,8 +132,8 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
   const openUpload = () => {
     setUploadOpen(true);
     setUploadFile(null);
-    // 上传按组织（智创 / 瑞驰），与当前管报类型无关；月份默认跟随主页面的销售月份
-    setUploadOrg(DEFAULT_U9_ORG);
+    // 上传按组织（智创 / 瑞驰），与当前管报类型无关；私域项目组固定智创
+    setUploadOrg(isPrivateGroupType ? '智创' : DEFAULT_U9_ORG);
     setUploadMonth(getDefaultDate(month));
   };
 
@@ -166,10 +172,12 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
       return;
     }
     setUploading(true);
+    const effectiveOrg: U9ReceivableOrg = isPrivateGroupType ? '智创' : uploadOrg;
     try {
       const res = await ManagementReportApi.uploadU9Receivable({
-        org: uploadOrg,
+        org: effectiveOrg,
         month: uploadMonth.format('YYYY-MM'),
+        channel: isPrivateGroupType ? PRIVATE_GROUP_CHANNEL : undefined,
         file: uploadFile,
       });
       if (res.code === 200 && res.success !== false) {
@@ -179,7 +187,9 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
         }
         const summary = formatUploadResult(res.data);
         message.success(
-          summary ? `${uploadOrg}数据上传成功：${summary}` : `${uploadOrg}数据上传成功`,
+          summary
+            ? `${isPrivateGroupType ? PRIVATE_GROUP_CHANNEL : effectiveOrg}数据上传成功：${summary}`
+            : `${isPrivateGroupType ? PRIVATE_GROUP_CHANNEL : effectiveOrg}数据上传成功`,
           6,
         );
         setUploadOpen(false);
@@ -661,9 +671,9 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
         </div>
       </Modal>
 
-      {/* 上传 U9 应收单（按核算组织：智创 / 瑞驰） */}
+      {/* 上传 U9 应收单（按核算组织：智创 / 瑞驰）；私域项目组 type=14 固定智创 + channel=私域项目组 */}
       <Modal
-        title="上传U9应收单"
+        title={isPrivateGroupType ? '上传私域项目组应收单' : '上传U9应收单'}
         open={uploadOpen}
         onCancel={() => setUploadOpen(false)}
         onOk={handleUpload}
@@ -678,18 +688,34 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
           showIcon
           message="上传说明"
           description={
-            <div style={{ fontSize: 12, lineHeight: 1.7 }}>
-              1. 请上传 U9 应收单导出文件（ARBillHead，.xlsx / .xls）
-              <br />
-              2. 按「核算组织」上传（智创 / 瑞驰），后端会自动拆成京东自营 / 京东1号店 / 天猫国际 /
-              亚马逊 / 线下 各渠道
-              <br />
-              3. 每个渠道按「组织 + 渠道 + 月份」整月覆盖：同一组织重传同月份会覆盖，不影响另一组织
-              <br />
-              4. 归属月份内只要有一行立账日期不属于该月，整份文件会被拒绝（一行都不删不插）
-              <br />
-              5. 上传完成后会自动刷新当前查询结果
-            </div>
+            isPrivateGroupType ? (
+              <div style={{ fontSize: 12, lineHeight: 1.7 }}>
+                1. 请上传「私域项目组应收单」导出文件（ARBillHead，.xlsx / .xls）
+                <br />
+                2. 核算组织固定为「智创」，整份文件强制归入私域项目组（不做自动拆分）
+                <br />
+                3. 按「核算组织 + 私域项目组 + 月份」整月覆盖：重传同月份会覆盖旧数据
+                <br />
+                4. 暂收 / 暂付款、空客户、空货号行不入库；贷项账户单数量与金额取负
+                <br />
+                5. 归属月份内只要有一行立账日期不属于该月，整份文件会被拒绝（一行都不删不插）
+                <br />
+                6. 上传完成后会自动刷新当前查询结果
+              </div>
+            ) : (
+              <div style={{ fontSize: 12, lineHeight: 1.7 }}>
+                1. 请上传 U9 应收单导出文件（ARBillHead，.xlsx / .xls）
+                <br />
+                2. 按「核算组织」上传（智创 / 瑞驰），后端会自动拆成京东自营 / 京东1号店 / 天猫国际 /
+                亚马逊 / 线下 各渠道
+                <br />
+                3. 每个渠道按「组织 + 渠道 + 月份」整月覆盖：同一组织重传同月份会覆盖，不影响另一组织
+                <br />
+                4. 归属月份内只要有一行立账日期不属于该月，整份文件会被拒绝（一行都不删不插）
+                <br />
+                5. 上传完成后会自动刷新当前查询结果
+              </div>
+            )
           }
           style={{ marginBottom: 16 }}
         />
@@ -700,8 +726,9 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
                 核算组织 <span style={{ color: '#ff4d4f' }}>*</span>
               </span>
               <Select
-                value={uploadOrg}
+                value={isPrivateGroupType ? '智创' : uploadOrg}
                 style={{ width: '100%' }}
+                disabled={isPrivateGroupType}
                 onChange={(value) => setUploadOrg(value)}
                 options={U9_RECEIVABLE_ORGS.map((org) => ({ label: org, value: org }))}
               />
@@ -722,7 +749,8 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <span style={{ fontSize: 12, color: '#666' }}>
-              U9 应收单文件 <span style={{ color: '#ff4d4f' }}>*</span>
+              {isPrivateGroupType ? '私域项目组应收单文件' : 'U9 应收单文件'}{' '}
+              <span style={{ color: '#ff4d4f' }}>*</span>
             </span>
             <Upload {...uploadProps}>
               <Button icon={<UploadOutlined />}>选择文件</Button>

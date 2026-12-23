@@ -1,0 +1,320 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Badge, Button, Card, Col, DatePicker, Row, Space, Spin, Tag, message } from 'antd';
+import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
+import dayjs, { type Dayjs } from 'dayjs';
+import ExcelJS from 'exceljs';
+import { saveAs } from 'file-saver';
+import ManagementReportApi, {
+  type ManagementReportCalcRowVo,
+  type ManagementReportPrepareStatusVo,
+} from '@/services/managementReportApi';
+
+interface MonthlyColumnDef {
+  title: string;
+  dataIndex: keyof ManagementReportCalcRowVo;
+  type: 'text' | 'amount' | 'rate';
+  width?: number;
+}
+
+const COLUMN_DEFS: MonthlyColumnDef[] = [
+  { title: 'A 期间', dataIndex: 'period', type: 'text', width: 12 },
+  { title: 'B 团队', dataIndex: 'teamName', type: 'text', width: 14 },
+  { title: 'C 店铺', dataIndex: 'shopName', type: 'text', width: 32 },
+  { title: 'D 销售收款', dataIndex: 'salesIncome', type: 'amount' },
+  { title: 'E 含税收入', dataIndex: 'taxIncludedIncome', type: 'amount' },
+  { title: 'F 未税收入', dataIndex: 'untaxedIncome', type: 'amount' },
+  { title: 'G 内部转移成本', dataIndex: 'internalTransferCost', type: 'amount' },
+  { title: 'H 外部采购成本', dataIndex: 'externalPurchaseCost', type: 'amount' },
+  { title: 'I 毛利', dataIndex: 'grossProfit', type: 'amount' },
+  { title: 'J 毛利率', dataIndex: 'grossProfitRate', type: 'rate' },
+  { title: 'K 营业税金及附加', dataIndex: 'businessTaxAndSurcharge', type: 'amount' },
+  { title: 'L 物流成本', dataIndex: 'logisticsCost', type: 'amount' },
+  { title: 'M 仓储损耗包材', dataIndex: 'warehouseLossPackagingCost', type: 'amount' },
+  { title: 'N 平台费用', dataIndex: 'platformFee', type: 'amount' },
+  { title: 'O 渠道站内营销费用', dataIndex: 'channelOnsiteMarketingFee', type: 'amount' },
+  { title: 'P 渠道站外营销费用', dataIndex: 'channelOffsiteMarketingFee', type: 'amount' },
+  { title: 'Q 渠道人工', dataIndex: 'channelLaborCost', type: 'amount' },
+  { title: 'R 渠道其他费用', dataIndex: 'channelOtherFee', type: 'amount' },
+  { title: 'S 费用总计', dataIndex: 'totalFee', type: 'amount' },
+  { title: 'T 费用占比', dataIndex: 'feeRatio', type: 'rate' },
+  { title: 'U 渠道净利', dataIndex: 'channelNetProfit', type: 'amount' },
+  { title: 'V 净利率', dataIndex: 'netProfitRate', type: 'rate' },
+  { title: 'W 考核成本调整', dataIndex: 'assessmentCostAdjustment', type: 'amount' },
+  { title: 'X 考核渠道营销费用调整', dataIndex: 'assessmentChannelMarketingAdjustment', type: 'amount' },
+  { title: 'Y 考核其他调整', dataIndex: 'assessmentOtherAdjustment', type: 'amount' },
+  { title: 'Z 考核净利', dataIndex: 'assessmentNetProfit', type: 'amount' },
+  { title: 'AA 考核净利率', dataIndex: 'assessmentNetProfitRate', type: 'rate' },
+  { title: 'AB 净毛利额', dataIndex: 'netGrossProfit', type: 'amount' },
+  { title: 'AC 净毛利率', dataIndex: 'netGrossProfitRate', type: 'rate' },
+];
+
+const thinBorder: Partial<ExcelJS.Borders> = {
+  top: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+  left: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+  bottom: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+  right: { style: 'thin', color: { argb: 'FFD9D9D9' } },
+};
+
+const readyTag = (ready: boolean, count?: number, error?: boolean) => {
+  if (error) return <Tag color="red">检查失败</Tag>;
+  if (ready) return <Tag color="green">已准备{typeof count === 'number' ? ` · ${count}` : ''}</Tag>;
+  return <Tag color="red">未准备</Tag>;
+};
+
+/**
+ * 财务管报 - 月度汇总及利润表
+ *
+ * 不展示明细数据，只提供：选择月份、下载大管报 Excel、各数据源准备情况。
+ */
+const MonthlySummaryProfitTab: React.FC = () => {
+  const [yearMonth, setYearMonth] = useState<Dayjs>(() => dayjs().subtract(1, 'month'));
+  const [status, setStatus] = useState<ManagementReportPrepareStatusVo | null>(null);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  const ym = yearMonth.format('YYYY-MM');
+
+  const loadStatus = useCallback(async (month: string) => {
+    setStatusLoading(true);
+    try {
+      const res = await ManagementReportApi.getCalcPrepareStatus(month);
+      if (res?.code === 200 || res?.success) {
+        setStatus(res.data || null);
+      } else {
+        setStatus(null);
+        message.error(res?.msg || '获取数据准备情况失败');
+      }
+    } catch (error) {
+      console.error('获取数据准备情况失败:', error);
+      setStatus(null);
+      message.error('获取数据准备情况失败');
+    } finally {
+      setStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadStatus(ym);
+  }, [ym, loadStatus]);
+
+  const handleDownload = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    message.loading({ content: `正在生成 ${ym} 月度汇总及利润表...`, key: 'monthly-summary-download', duration: 0 });
+    try {
+      const res = await ManagementReportApi.calcReport({ yearMonth: ym });
+      if (!(res?.code === 200 || res?.success)) {
+        message.destroy('monthly-summary-download');
+        message.error(res?.msg || '生成月度汇总及利润表失败');
+        return;
+      }
+      const rows = Array.isArray(res.data) ? res.data : [];
+      if (!rows.length) {
+        message.destroy('monthly-summary-download');
+        message.warning('当前月份没有可下载的数据');
+        return;
+      }
+
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = 'peidi-oms-ui';
+      workbook.created = new Date();
+      const sheet = workbook.addWorksheet(`月度汇总及利润表-${ym}`);
+      sheet.columns = COLUMN_DEFS.map((def) => ({
+        header: def.title,
+        key: String(def.dataIndex),
+        width: def.type === 'text' ? def.width || 14 : 18,
+      }));
+      sheet.getRow(1).eachCell((cell) => {
+        cell.font = { bold: true, size: 11 };
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } };
+        cell.border = thinBorder;
+      });
+      rows.forEach((row) => {
+        const excelRow = sheet.addRow(
+          COLUMN_DEFS.map((def) => {
+            const value = row[def.dataIndex];
+            return value === null || value === undefined ? '' : value;
+          }),
+        );
+        excelRow.eachCell((cell, colNumber) => {
+          const def = COLUMN_DEFS[colNumber - 1];
+          cell.border = thinBorder;
+          if (def?.type === 'amount' && typeof cell.value === 'number') {
+            cell.numFmt = '#,##0.00';
+          } else if (def?.type === 'rate' && typeof cell.value === 'number') {
+            cell.numFmt = '0.00%';
+          }
+        });
+      });
+      sheet.views = [{ state: 'frozen', xSplit: 3, ySplit: 1 }];
+      sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: COLUMN_DEFS.length } };
+
+      const buffer = await workbook.xlsx.writeBuffer();
+      saveAs(
+        new Blob([buffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }),
+        `月度汇总及利润表_${ym}.xlsx`,
+      );
+      message.destroy('monthly-summary-download');
+      message.success(`下载成功：共 ${rows.length} 行`);
+    } catch (error) {
+      console.error('下载月度汇总及利润表失败:', error);
+      message.destroy('monthly-summary-download');
+      message.error('下载失败，请稍后重试');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const allReady = useMemo(() => {
+    if (!status) return false;
+    return (
+      status.feeReport?.ready &&
+      status.shopBill?.ready &&
+      status.financeCost?.ready &&
+      (status.manualData || []).every((item) => item.ready) &&
+      (status.reportTypes || []).every((item) => item.ready)
+    );
+  }, [status]);
+
+  const missingCount = useMemo(() => {
+    if (!status) return 0;
+    const base = [
+      !status.feeReport?.ready,
+      !status.shopBill?.ready,
+      !status.financeCost?.ready,
+    ].filter(Boolean).length;
+    const manualMissing = (status.manualData || []).filter((item) => !item.ready).length;
+    const typeMissing = (status.reportTypes || []).filter((item) => !item.ready).length;
+    return base + manualMissing + typeMissing;
+  }, [status]);
+
+  return (
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      <Card
+        title="月度汇总及利润表"
+        extra={
+          <Space>
+            <DatePicker.MonthPicker
+              value={yearMonth}
+              onChange={(value) => value && setYearMonth(value)}
+              format="YYYY-MM"
+              allowClear={false}
+              style={{ width: 150 }}
+            />
+            <Button
+              icon={<ReloadOutlined />}
+              loading={statusLoading}
+              onClick={() => loadStatus(ym)}
+            >
+              刷新准备情况
+            </Button>
+            <Button
+              type="primary"
+              icon={<DownloadOutlined />}
+              loading={downloading}
+              onClick={handleDownload}
+            >
+              下载月度汇总及利润表
+            </Button>
+          </Space>
+        }
+      >
+        <Spin spinning={statusLoading}>
+          {!status ? (
+            <div style={{ padding: '24px 0', textAlign: 'center', color: '#999' }}>
+              暂无数据准备情况
+            </div>
+          ) : (
+            <Space direction="vertical" size={16} style={{ width: '100%' }}>
+              <Alert
+                type={allReady ? 'success' : 'warning'}
+                showIcon
+                message={
+                  allReady
+                    ? `${ym} 数据准备完整，可以下载月度汇总及利润表`
+                    : `${ym} 还有 ${missingCount} 项数据未准备完整，请确认后再下载`
+                }
+              />
+
+              <Row gutter={[16, 16]}>
+                <Col xs={24} md={8}>
+                  <Card size="small" title="费用表">
+                    <Space wrap>
+                      {readyTag(!!status.feeReport?.ready, status.feeReport?.count)}
+                      <span style={{ color: '#666' }}>
+                        明细 {status.feeReport?.detailCount ?? 0} 条 / 其他费用{' '}
+                        {status.feeReport?.otherFeeCount ?? 0} 条
+                      </span>
+                    </Space>
+                  </Card>
+                </Col>
+                <Col xs={24} md={8}>
+                  <Card size="small" title="店铺收入 / 退款">
+                    <Space wrap>
+                      {readyTag(!!status.shopBill?.ready, status.shopBill?.count)}
+                      <span style={{ color: '#666' }}>
+                        账单 {status.shopBill?.count ?? 0} 条 · 收入{' '}
+                        {status.shopBill?.incomeCount ?? 0} 条 · 退款{' '}
+                        {status.shopBill?.refundCount ?? 0} 条
+                      </span>
+                    </Space>
+                  </Card>
+                </Col>
+                <Col xs={24} md={8}>
+                  <Card size="small" title="财务成本表">
+                    <Space wrap>
+                      {readyTag(!!status.financeCost?.ready, status.financeCost?.count)}
+                      <span style={{ color: '#666' }}>月初快照规则</span>
+                    </Space>
+                  </Card>
+                </Col>
+              </Row>
+
+              <Card size="small" title="人工上传数据">
+                <Space wrap size={[8, 8]}>
+                  {(status.manualData || []).map((item) => (
+                    <Tag key={item.dataType} color={item.ready ? 'green' : 'red'}>
+                      {item.dataType}：{item.ready ? `${item.count} 条` : '未上传'}
+                    </Tag>
+                  ))}
+                </Space>
+              </Card>
+
+              <Card size="small" title="各管报数据类型">
+                <Row gutter={[12, 12]}>
+                  {(status.reportTypes || []).map((item) => (
+                    <Col xs={12} sm={8} md={6} lg={4} key={item.type}>
+                      <div
+                        style={{
+                          border: '1px solid #f0f0f0',
+                          borderRadius: 6,
+                          padding: '8px 10px',
+                          background: item.ready ? '#f6ffed' : '#fff2f0',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                          <span style={{ fontWeight: 500 }}>
+                            {item.type}. {item.name}
+                          </span>
+                          <Badge status={item.ready ? 'success' : 'error'} />
+                        </div>
+                        <div style={{ marginTop: 4, fontSize: 12, color: '#666' }}>
+                          {item.error ? '检查失败' : item.ready ? `${item.count} 行数据` : '暂无数据'}
+                        </div>
+                      </div>
+                    </Col>
+                  ))}
+                </Row>
+              </Card>
+            </Space>
+          )}
+        </Spin>
+      </Card>
+    </Space>
+  );
+};
+
+export default MonthlySummaryProfitTab;
