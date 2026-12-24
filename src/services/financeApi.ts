@@ -16,6 +16,10 @@ export interface ShopInfo {
   id?: string;
   shopName: string;
   wdtName: string;
+  u9Name?: string;
+  wdtShopNo?: string;
+  /** 收款账号：JSON 数组字符串，如 ["6222****","alipay@xx.com"] */
+  collectionAccounts?: string | null;
   otherName?: string;
   channel: string;
   platform: string;
