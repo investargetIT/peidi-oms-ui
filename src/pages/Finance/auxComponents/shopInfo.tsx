@@ -10,12 +10,32 @@ export interface ShopInfoModalRef {
   handleShopInfoExport: () => void;
 }
 
+// 收款账号 JSON 字符串 -> 字符串数组（非法/为空时返回空数组）
+const parseCollectionAccounts = (raw: any): string[] => {
+  if (Array.isArray(raw)) {
+    return raw.map((v) => String(v ?? '').trim()).filter(Boolean);
+  }
+  if (!raw || typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.map((v) => String(v ?? '').trim()).filter(Boolean);
+    }
+  } catch (e) {
+    // 兼容历史非 JSON 数据：按单个账号展示
+    return [raw.trim()].filter(Boolean);
+  }
+  return [];
+};
+
 // 店铺信息导出列（对齐表格主要业务字段）
 const EXPORT_COLUMNS: { title: string; dataIndex: string }[] = [
   { title: 'ID', dataIndex: 'id' },
   { title: '店铺名称', dataIndex: 'shopName' },
   { title: '旺店通店铺名称', dataIndex: 'wdtName' },
-  { title: '别名', dataIndex: 'otherName' },
+  { title: 'U9名称', dataIndex: 'u9Name' },
+  { title: '旺店通店铺编号', dataIndex: 'wdtShopNo' },
+  { title: '收款账号', dataIndex: 'collectionAccounts' },
   { title: '团队', dataIndex: 'team' },
   { title: '渠道', dataIndex: 'channel' },
   { title: '平台', dataIndex: 'platform' },
@@ -61,7 +81,12 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
   const handleShopInfoEdit = (record: any) => {
     setShopInfoModalTitle('编辑店铺');
     setTimeout(() => {
-      shopInfoFormRef.current?.setFieldsValue(record);
+      const accounts = parseCollectionAccounts(record.collectionAccounts);
+      shopInfoFormRef.current?.setFieldsValue({
+        ...record,
+        // 至少保留一行输入框，方便直接编辑/新增
+        collectionAccounts: accounts.length ? accounts : [''],
+      });
     }, 0);
     setIsShopInfoModalOpen(true);
   };
@@ -72,9 +97,21 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
     if (!values) {
       return;
     }
+    // 收款账号：数组 -> 去空去重后的 JSON 字符串（空数组提交 null 以清空）
+    const accountList = Array.from(
+      new Set(
+        (Array.isArray(values.collectionAccounts) ? values.collectionAccounts : [])
+          .map((v: any) => String(v ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+    const payload = {
+      ...values,
+      collectionAccounts: accountList.length ? JSON.stringify(accountList) : null,
+    };
     if (shopInfoModalTitle === '新增店铺') {
       try {
-        const res = await FinanceApi.postShopNew(values);
+        const res = await FinanceApi.postShopNew(payload);
         if (res.code !== 200) {
           message.error('店铺信息新增失败: ' + res.msg);
           return;
@@ -87,7 +124,7 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
       }
     } else {
       try {
-        const res = await FinanceApi.postShopUpdate(values);
+        const res = await FinanceApi.postShopUpdate(payload);
         if (res.code !== 200) {
           message.error('店铺信息修改失败: ' + res.msg);
           return;
@@ -127,6 +164,10 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
             // 是否参与汇总 / 是否仅退款：1→是 0→否
             if (c.dataIndex === 'needSummary' || c.dataIndex === 'needRefund') {
               return v === 1 || v === '1' ? '是' : v === 0 || v === '0' ? '否' : v ?? '';
+            }
+            // 收款账号：JSON 数组转顿号分隔
+            if (c.dataIndex === 'collectionAccounts') {
+              return parseCollectionAccounts(v).join('、');
             }
             return v ?? '';
           }),
@@ -282,9 +323,29 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
       filterSearch: true,
     },
     {
+      title: 'U9名称',
+      dataIndex: 'u9Name',
+      key: 'u9Name',
+    },
+    {
+      title: '旺店通店铺编号',
+      dataIndex: 'wdtShopNo',
+      key: 'wdtShopNo',
+    },
+    {
+      title: '收款账号',
+      dataIndex: 'collectionAccounts',
+      key: 'collectionAccounts',
+      render: (value: any) => {
+        const list = parseCollectionAccounts(value);
+        return list.length ? list.join('、') : '';
+      },
+    },
+    {
       title: '别名',
       dataIndex: 'otherName',
       key: 'otherName',
+      hidden: true,
     },
     {
       title: '团队',
@@ -482,11 +543,34 @@ const ShopInfo = (props: {}, ref: React.Ref<ShopInfoModalRef> | undefined) => {
           >
             <Input />
           </Form.Item>
-          <Form.Item<any>
-            label="别名"
-            name="otherName"
-          >
-            <Input placeholder="请输入别名" />
+          <Form.Item<any> label="U9名称" name="u9Name">
+            <Input placeholder="请输入U9名称" />
+          </Form.Item>
+          <Form.Item<any> label="旺店通店铺编号" name="wdtShopNo">
+            <Input placeholder="请输入旺店通店铺编号" />
+          </Form.Item>
+          <Form.Item<any> label="收款账号">
+            <Form.List name="collectionAccounts" initialValue={['']}>
+              {(fields, { add, remove }) => (
+                <>
+                  {fields.map((field) => (
+                    <div key={field.key} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                      <Form.Item {...field} style={{ flex: 1, marginBottom: 0 }}>
+                        <Input placeholder="请输入收款账号（可添加多个）" allowClear />
+                      </Form.Item>
+                      {fields.length > 1 && (
+                        <Button danger onClick={() => remove(field.name)}>
+                          删除
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                  <Button type="dashed" onClick={() => add('')} block>
+                    + 添加收款账号
+                  </Button>
+                </>
+              )}
+            </Form.List>
           </Form.Item>
           <Form.Item<any>
             label="团队"
