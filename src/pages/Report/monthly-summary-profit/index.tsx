@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Badge, Button, Card, Col, DatePicker, Row, Space, Spin, Tag, message } from 'antd';
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -70,30 +70,49 @@ const MonthlySummaryProfitTab: React.FC = () => {
   const [yearMonth, setYearMonth] = useState<Dayjs>(() => dayjs().subtract(1, 'month'));
   const [status, setStatus] = useState<ManagementReportPrepareStatusVo | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const statusRequestSeq = useRef(0);
 
   const ym = yearMonth.format('YYYY-MM');
 
   const loadStatus = useCallback(async (month: string) => {
+    const seq = ++statusRequestSeq.current;
     setStatusLoading(true);
+    setStatusError(null);
     try {
       const res = await ManagementReportApi.getCalcPrepareStatus(month);
+      if (seq !== statusRequestSeq.current) return;
       if (res?.code === 200 || res?.success) {
-        setStatus(res.data || null);
+        if (res.data) {
+          setStatus(res.data);
+        } else {
+          setStatus(null);
+          setStatusError(`${month} 未返回数据准备情况`);
+        }
       } else {
         setStatus(null);
-        message.error(res?.msg || '获取数据准备情况失败');
+        const errMsg = res?.msg || '获取数据准备情况失败';
+        setStatusError(errMsg);
+        message.error(errMsg);
       }
     } catch (error) {
+      if (seq !== statusRequestSeq.current) return;
       console.error('获取数据准备情况失败:', error);
       setStatus(null);
+      setStatusError('获取数据准备情况失败，请稍后重试');
       message.error('获取数据准备情况失败');
     } finally {
-      setStatusLoading(false);
+      if (seq === statusRequestSeq.current) {
+        setStatusLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    // 切换月份时先清空旧月份数据，避免加载期间把上个月的状态显示在新月份下
+    setStatus(null);
+    setStatusError(null);
     loadStatus(ym);
   }, [ym, loadStatus]);
 
@@ -224,8 +243,16 @@ const MonthlySummaryProfitTab: React.FC = () => {
       >
         <Spin spinning={statusLoading}>
           {!status ? (
-            <div style={{ padding: '24px 0', textAlign: 'center', color: '#999' }}>
-              暂无数据准备情况
+            <div
+              style={{
+                padding: '24px 0',
+                textAlign: 'center',
+                color: statusError ? '#ff4d4f' : '#999',
+              }}
+            >
+              {statusLoading
+                ? `正在查询 ${ym} 数据准备情况...`
+                : statusError || '暂无数据准备情况'}
             </div>
           ) : (
             <Space direction="vertical" size={16} style={{ width: '100%' }}>
