@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Badge, Button, Card, Col, DatePicker, Row, Space, Spin, Tag, message } from 'antd';
+import { Alert, Badge, Button, Card, Col, DatePicker, Row, Space, Spin, Tag, Tooltip, message } from 'antd';
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import ExcelJS from 'exceljs';
@@ -268,7 +268,30 @@ const MonthlySummaryProfitTab: React.FC = () => {
 
               <Row gutter={[16, 16]}>
                 <Col xs={24} md={8}>
-                  <Card size="small" title="费用表">
+                  <Card
+                    size="small"
+                    title={
+                      <Tooltip
+                        mouseEnterDelay={0.15}
+                        title={
+                          <div style={{ maxHeight: 280, maxWidth: 360, overflowY: 'auto' }}>
+                            <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                              费用表有数据的店铺（{(status.feeReport?.shops || []).filter(Boolean).length}）
+                            </div>
+                            {(status.feeReport?.shops || []).filter(Boolean).length ? (
+                              (status.feeReport?.shops || [])
+                                .filter(Boolean)
+                                .map((shop, index) => <div key={`${shop}-${index}`}>{shop}</div>)
+                            ) : (
+                              <div>暂无店铺数据</div>
+                            )}
+                          </div>
+                        }
+                      >
+                        <span style={{ cursor: 'help', borderBottom: '1px dashed #bfbfbf' }}>费用表</span>
+                      </Tooltip>
+                    }
+                  >
                     <Space wrap>
                       {readyTag(!!status.feeReport?.ready, status.feeReport?.count)}
                       <span style={{ color: '#666' }}>
@@ -279,7 +302,32 @@ const MonthlySummaryProfitTab: React.FC = () => {
                   </Card>
                 </Col>
                 <Col xs={24} md={8}>
-                  <Card size="small" title="店铺收入 / 退款">
+                  <Card
+                    size="small"
+                    title={
+                      <Tooltip
+                        mouseEnterDelay={0.15}
+                        title={
+                          <div style={{ maxHeight: 280, maxWidth: 360, overflowY: 'auto' }}>
+                            <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                              店铺收入/退款有数据的店铺（{(status.shopBill?.shops || []).filter(Boolean).length}）
+                            </div>
+                            {(status.shopBill?.shops || []).filter(Boolean).length ? (
+                              (status.shopBill?.shops || [])
+                                .filter(Boolean)
+                                .map((shop, index) => <div key={`${shop}-${index}`}>{shop}</div>)
+                            ) : (
+                              <div>暂无店铺数据</div>
+                            )}
+                          </div>
+                        }
+                      >
+                        <span style={{ cursor: 'help', borderBottom: '1px dashed #bfbfbf' }}>
+                          店铺收入 / 退款
+                        </span>
+                      </Tooltip>
+                    }
+                  >
                     <Space wrap>
                       {readyTag(!!status.shopBill?.ready, status.shopBill?.count)}
                       <span style={{ color: '#666' }}>
