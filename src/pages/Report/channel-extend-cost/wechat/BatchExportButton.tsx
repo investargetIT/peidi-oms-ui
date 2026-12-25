@@ -2,6 +2,7 @@ import React from 'react';
 import BatchExportButton, { fetchChannelShops } from '../shared/BatchExportButton';
 import { fetchShopBalances } from '../shared/balanceFetcher';
 import ChannelExtendCostApi from '@/services/channelExtendCostApi';
+import { loadChannelFormulaRules } from '../common/formulaCells';
 import { buildWxStat } from './batchStatBuilder';
 import { renderWxStatExcel } from './batchExcelRenderer';
 
@@ -35,12 +36,14 @@ const WxBatchExportButton: React.FC<BatchExportButtonProps> = ({ yearMonth }) =>
       const wxStatData = statRes.data || [];
       // 2. 余额对账：老接口 /cost-category-stat 内联余额项（无则回退 queryEndingBalance）
       const balances = await fetchShopBalances(shopId, yearMonth, "微信");
+      const formulaRules = await loadChannelFormulaRules('微信');
       const statResult = buildWxStat({
         wxStatData,
         beginningBalance: balances.beginningBalance,
         endingBalance: balances.endingBalance,
         yearMonth,
         shopName,
+        formulaRules,
       });
       return renderWxStatExcel(statResult);
     }}

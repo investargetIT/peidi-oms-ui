@@ -5,6 +5,7 @@ import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 import dayjs from 'dayjs';
 import ChannelExtendCostApi, { type ShopVo } from '@/services/channelExtendCostApi';
+import { loadChannelFormulaRules } from '../common/formulaCells';
 import { displayShopName } from '../common/shopNameMap';
 import { getMonthRange, buildJdStat } from './batchStatBuilder';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
@@ -135,6 +136,7 @@ const BatchExportButton: React.FC<BatchExportButtonProps> = ({ yearMonth }) => {
         const data = res.data || ({} as any);
         // 余额取「各渠道月账单」的期初 / 期末（与弹窗口径一致）
         const balances = await fetchBillBalances({ yearMonth, channel: '京东', shopId });
+        const formulaRules = await loadChannelFormulaRules('京东');
         const statResult = buildJdStat({
           jd2ExpenseStat: data.jd2ExpenseStat || [],
           jd1CalculateStat: data.jd1CalculateStat || [],
@@ -145,6 +147,7 @@ const BatchExportButton: React.FC<BatchExportButtonProps> = ({ yearMonth }) => {
           shopId,
           yearMonth,
           shopName,
+          formulaRules,
         });
         const blob = await renderJdStatExcel(statResult, {
           groups: await fetchPromotionGroups({ shopId, yearMonth, channel: '京东' }),

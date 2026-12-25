@@ -2,6 +2,7 @@ import React from 'react';
 import BatchExportButton from '../shared/BatchExportButton';
 import { fetchShopBalances } from '../shared/balanceFetcher';
 import ChannelExtendCostApi from '@/services/channelExtendCostApi';
+import { loadChannelFormulaRules } from '../common/formulaCells';
 import { buildTmallStat } from './batchStatBuilder';
 import { renderTmallStatExcel } from './batchExcelRenderer';
 
@@ -70,12 +71,14 @@ const TmallBatchExportButton: React.FC<BatchExportButtonProps> = ({ yearMonth })
         beginningBalance = balances.beginningBalance;
         endingBalance = balances.endingBalance;
       }
+      const formulaRules = await loadChannelFormulaRules('天猫');
       const statResult = buildTmallStat({
         statData,
         beginningBalance,
         endingBalance,
         yearMonth,
         shopName,
+        formulaRules,
       });
       return renderTmallStatExcel(statResult);
     }}

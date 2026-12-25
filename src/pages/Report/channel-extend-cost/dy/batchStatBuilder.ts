@@ -1,6 +1,10 @@
 import type { FinanceDyCostStatVo } from '@/services/channelExtendCostApi';
 import { dyBizDescOf, dyColumnMetaOf, dyIncomeOf, dyOutgoOf } from './dyFeeMapping';
-import { formulaCoordKey, type FormulaCellRuleLike } from '../common/formulaCells';
+import {
+  evaluateFormulaCandidates,
+  type FormulaCellCandidate,
+  type FormulaCellRuleLike,
+} from '../common/formulaCells';
 
 /**
  * 抖音 - 批量导出统计计算
@@ -54,42 +58,52 @@ const dyIsExpenseCategory = (cat: FinanceDyCostStatVo) => {
   return meta.category === '平台费用' || meta.category === '推广费用';
 };
 
-const dyIsRowDefaultExpenseCell = (cat: FinanceDyCostStatVo, yCoord: string) =>
-  dyIsExpenseCategory(cat) && (yCoord === DY_Y_INCOME || yCoord === DY_Y_EXPENSE);
-
-/** 自定义取数单元格合计（与弹窗 dySummary 口径一致） */
-function dyCustomExpenseTotalOf(
-  data: FinanceDyCostStatVo[],
-  summaryRow: Record<string, number>,
-  formulaCells: FormulaCellRuleLike[] | undefined,
-): number {
-  let total = 0;
-  const seen = new Set<string>();
-  (formulaCells || []).forEach((rule) => {
-    if (!rule || !rule.xCoord || !rule.yCoord) return;
-    const key = formulaCoordKey(rule.xCoord, rule.yCoord);
-    if (seen.has(key)) return;
-    if (rule.xCoord === DY_SUMMARY_X_COORD) {
-      const y = rule.yCoord;
-      const exists =
-        y === DY_Y_INCOME || y === DY_Y_EXPENSE || Object.prototype.hasOwnProperty.call(summaryRow, y);
-      if (!exists || DY_EXPENSE_FEE_COLUMNS.includes(y)) return;
-      seen.add(key);
-      total += dySummaryCellValueOf(summaryRow, y);
-      return;
-    }
-    const cat =
-      data.find(
-        (c) =>
-          dyRowXCoordOf(c) === rule.xCoord &&
-          (!rule.businessDesc || (c.name || '') === rule.businessDesc),
-      ) || data.find((c) => dyRowXCoordOf(c) === rule.xCoord);
-    if (!cat || !dyRowHasColumn(cat, rule.yCoord)) return;
-    if (dyIsRowDefaultExpenseCell(cat, rule.yCoord)) return;
-    seen.add(key);
-    total += dyRowCellValueOf(cat, rule.yCoord);
+/**
+ * 抖音金额格坐标候选：
+ *   明细行 x = 分类/管报名称/业务描述（分类别），y = 动态列名 / 收入金额（入账）/ 支出金额（出账）
+ *   合计行 x = 合计，y = 动态列名 / 收入金额（入账）/ 支出金额（出账）
+ */
+export function buildDyFormulaCandidates(args: {
+  data: FinanceDyCostStatVo[];
+  summaryRow: Record<string, number>;
+  columnNames: string[];
+}): FormulaCellCandidate[] {
+  const { data, summaryRow, columnNames } = args;
+  const candidates: FormulaCellCandidate[] = [];
+  data.forEach((cat) => {
+    const xCoord = dyRowXCoordOf(cat);
+    const yCoords = new Set<string>([DY_Y_INCOME, DY_Y_EXPENSE, '订单净收入']);
+    columnNames.forEach((y) => yCoords.add(y));
+    (cat.details || []).forEach((d) => {
+      if (d.name) yCoords.add(d.name);
+    });
+    const hasOrderNetIncome =
+      cat.name === '小额打款' ||
+      (cat.details || []).some((d) => d.name === '订单净收入');
+    yCoords.forEach((yCoord) => {
+      if (!dyRowHasColumn(cat, yCoord)) return;
+      if (yCoord === '订单净收入' && !hasOrderNetIncome) return;
+      candidates.push({
+        xCoord,
+        yCoord,
+        value: dyRowCellValueOf(cat, yCoord),
+        businessDesc: cat.name,
+        label: `${cat.name || '-'}（${yCoord}）`,
+        group: dyIsExpenseCategory(cat) ? 'category' : 'detail',
+      });
+    });
   });
-  return total;
+  const summaryYCoords = new Set<string>([DY_Y_INCOME, DY_Y_EXPENSE, ...columnNames]);
+  summaryYCoords.forEach((yCoord) => {
+    candidates.push({
+      xCoord: DY_SUMMARY_X_COORD,
+      yCoord,
+      value: dySummaryCellValueOf(summaryRow, yCoord),
+      label: `${DY_SUMMARY_X_COORD} / ${yCoord}`,
+      group: 'summary',
+    });
+  });
+  return candidates;
 }
 
 /**
@@ -252,19 +266,28 @@ export function getDyExpenseSummaryRows(args: {
 export function getDyBalanceSummary(args: {
   data: FinanceDyCostStatVo[];
   summaryRow: Record<string, number>;
+  columnNames: string[];
   beginningBalance: number | null;
   endingBalance: number | null;
   yearMonth: string;
   shopName: string;
   formulaCells?: FormulaCellRuleLike[];
+  collectionFormulaCells?: FormulaCellRuleLike[];
 }): DyBalanceSummary {
   const { data, summaryRow } = args;
   const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
+  const candidates = buildDyFormulaCandidates({
+    data,
+    summaryRow,
+    columnNames: args.columnNames,
+  });
 
-  // 本期收款 = 合计行「订单净收入」列
-  const currentCollection = data.reduce((sum, cat) => sum + getDyOrderNetIncome(cat), 0);
+  // 本期收款 = 数据库规则；未配置时回退：合计行「订单净收入」列（小额打款行金额回填）
+  const collectionDefault = data.reduce((sum, cat) => sum + getDyOrderNetIncome(cat), 0);
+  const collectionEval = evaluateFormulaCandidates(args.collectionFormulaCells, candidates);
+  const currentCollection = collectionEval.matched ? collectionEval.total : collectionDefault;
 
-  // 本期费用 = 合计行五个费用列 + 平台费用/推广费用分类行的（支出金额 + 收入金额）
+  // 本期费用 = 数据库规则；未配置时回退：合计行五个费用列 + 平台费用/推广费用分类行收支
   const feeColumnTotal = DY_EXPENSE_FEE_COLUMNS.reduce(
     (sum, key) => sum + (typeof summaryRow[key] === 'number' ? summaryRow[key] : 0),
     0,
@@ -274,8 +297,10 @@ export function getDyBalanceSummary(args: {
     const v = typeof cat.value === 'number' ? cat.value : 0;
     return sum + dyIncomeOf(v) + dyOutgoOf(v);
   }, 0);
-  const customExpenseTotal = dyCustomExpenseTotalOf(data, summaryRow, args.formulaCells);
-  const currentExpense = feeColumnTotal + categoryExpenseTotal + customExpenseTotal;
+  const expenseEval = evaluateFormulaCandidates(args.formulaCells, candidates);
+  const currentExpense = expenseEval.matched
+    ? expenseEval.total
+    : feeColumnTotal + categoryExpenseTotal;
 
   const lastMonthBalance = safeNum(args.beginningBalance);
   const endBalance = safeNum(args.endingBalance);
@@ -312,17 +337,20 @@ export function buildDyStat(args: {
   yearMonth: string;
   shopName: string;
   formulaCells?: FormulaCellRuleLike[];
+  collectionFormulaCells?: FormulaCellRuleLike[];
 }): DyBatchStatResult {
   const columnNames = getDyDetailColumnNames(args.dyStatData);
   const summaryRow = getDySummaryRow(args.dyStatData);
   const balance = getDyBalanceSummary({
     data: args.dyStatData,
     summaryRow,
+    columnNames,
     beginningBalance: args.beginningBalance,
     endingBalance: args.endingBalance,
     yearMonth: args.yearMonth,
     shopName: args.shopName,
     formulaCells: args.formulaCells,
+    collectionFormulaCells: args.collectionFormulaCells,
   });
   const expenseSummaryRows = getDyExpenseSummaryRows({
     data: args.dyStatData,

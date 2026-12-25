@@ -9,6 +9,13 @@ import ChannelExtendCostApi, {
   type ShopVo,
 } from '@/services/channelExtendCostApi';
 import { displayShopName } from '../common/shopNameMap';
+import {
+  formulaRuleMatchesCell,
+  loadChannelFormulaRules,
+  type ChannelFormulaRules,
+} from '../common/formulaCells';
+import { useFormulaCellEditing } from '../common/useFormulaCellEditing';
+import FormulaEditToolbar from '../shared/FormulaEditToolbar';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import {
   ContributionAmount,
@@ -70,6 +77,14 @@ const WxExtendCostBase: React.FC<WxExtendCostBaseProps> = ({
   const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
   const toggleContribution = (kind: ContributionKind) =>
     setActiveContribution((prev) => (prev === kind ? null : kind));
+  // 数据库维护的「本期收款 / 本期费用」取数规则
+  const [formulaRules, setFormulaRules] = useState<ChannelFormulaRules>({});
+  const formulaEditing = useFormulaCellEditing({
+    channel,
+    rules: formulaRules,
+    onSaved: (kind, saved) =>
+      setFormulaRules((prev) => ({ ...prev, [kind]: saved })),
+  });
 
   const [searchAccountType, setSearchAccountType] = useState<string>('');
   const [searchShopId, setSearchShopId] = useState<number | undefined>(undefined);
@@ -150,6 +165,8 @@ const WxExtendCostBase: React.FC<WxExtendCostBaseProps> = ({
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
     setActiveContribution(null);
+    setFormulaRules({});
+    formulaEditing.cancelEdit();
     setStatModalVisible(true);
     setStatLoading(true);
     try {
@@ -162,12 +179,16 @@ const WxExtendCostBase: React.FC<WxExtendCostBaseProps> = ({
         return;
       }
 
-      // —— 流水汇总：新接口 /wx-cost-summary ——
-      const statRes = await ChannelExtendCostApi.getWxCostSummary({ shopId, yearMonth });
+      // —— 流水汇总：新接口 + 数据库取数规则 ——
+      const [statRes, rules] = await Promise.all([
+        ChannelExtendCostApi.getWxCostSummary({ shopId, yearMonth }),
+        loadChannelFormulaRules(channel),
+      ]);
       if (statRes.code !== 200) {
         message.error(typeof statRes.data === 'string' ? statRes.data : '获取统计数据失败');
         return;
       }
+      setFormulaRules(rules || {});
       setWxStatData(statRes.data || []);
 
       // —— 余额对账：取「各渠道月账单」的期初（上月余额）/ 期末余额 ——
@@ -198,11 +219,69 @@ const WxExtendCostBase: React.FC<WxExtendCostBaseProps> = ({
         endingBalance,
         yearMonth: currentYearMonth,
         shopName: currentShopName,
+        formulaRules,
       }),
-    [wxStatData, beginningBalance, endingBalance, currentYearMonth, currentShopName],
+    [wxStatData, beginningBalance, endingBalance, currentYearMonth, currentShopName, formulaRules],
   );
   const wxSummary = wxStatResult.summary;
   const wxStatRows = wxStatResult;
+
+  const wxwmFormulaCellOf = (record: any) => ({
+    xCoord: [
+      record.expenseCategory,
+      record.category,
+      record.businessType,
+      record.accountType,
+    ].join('/'),
+    yCoord: '金额（元）',
+    businessDesc: record.businessDesc,
+  });
+
+  const wxwmDefaultCellOf = (
+    record: any,
+    kind: 'currentCollection' | 'currentExpense' | null,
+  ) => {
+    if (!kind) return false;
+    if (kind === 'currentCollection') return record.category === '收款';
+    return record.category !== '收款' && record.category !== '提现';
+  };
+
+  const wxwmCellPropsOf = (record: any) => {
+    const cell = wxwmFormulaCellOf(record);
+    const isDefault = wxwmDefaultCellOf(record, formulaEditing.editingKind);
+    let highlighted = false;
+    if (formulaEditing.editingKind) {
+      highlighted = isDefault || formulaEditing.isCellSelectedInEditing(cell);
+    } else if (activeContribution) {
+      const rules =
+        activeContribution === 'currentCollection'
+          ? formulaRules.currentCollection
+          : formulaRules.currentExpense;
+      highlighted =
+        rules && rules.length > 0
+          ? rules.some((r) => formulaRuleMatchesCell(r, cell))
+          : wxwmDefaultCellOf(record, activeContribution);
+    }
+    const editable = !!formulaEditing.editingKind && !isDefault;
+    const editingLabel =
+      formulaEditing.editingKind === 'currentCollection'
+        ? '本期收款'
+        : formulaEditing.editingKind === 'currentExpense'
+          ? '本期费用'
+          : '';
+    return {
+      className:
+        [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
+          .filter(Boolean)
+          .join(' ') || undefined,
+      onClick: editable ? () => formulaEditing.toggleCell(cell) : undefined,
+      title: formulaEditing.editingKind
+        ? isDefault
+          ? `已按默认规则计入${editingLabel}`
+          : `点击选择/取消该金额格（计入${editingLabel}）`
+        : undefined,
+    };
+  };
 
   useEffect(() => {
     fetchChannelData();
@@ -731,13 +810,23 @@ const WxExtendCostBase: React.FC<WxExtendCostBaseProps> = ({
             onClose={() => setActiveContribution(null)}
           />
 
-          <div className="stat-section-title">
-            微信费用统计
-            {wxStatRows.rows.length > 0 && (
-              <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
-                按 费用分类 / 分类 分组展示（与账单表 Sheet1 一致）
-              </span>
-            )}
+          <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
+            <span>
+              微信费用统计
+              {wxStatRows.rows.length > 0 && (
+                <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
+                  按 费用分类 / 分类 分组展示（与账单表 Sheet1 一致）
+                </span>
+              )}
+            </span>
+            <FormulaEditToolbar
+              editingKind={formulaEditing.editingKind}
+              saving={formulaEditing.saving}
+              disabled={statLoading || !wxStatRows.rows.length}
+              onBegin={formulaEditing.beginEdit}
+              onCancel={formulaEditing.cancelEdit}
+              onSave={formulaEditing.save}
+            />
           </div>
           <Table
             columns={[
@@ -793,17 +882,7 @@ const WxExtendCostBase: React.FC<WxExtendCostBaseProps> = ({
                 key: 'amount',
                 width: 120,
                 align: 'right' as const,
-                onCell: (record: any) => {
-                  if (!activeContribution) return {};
-                  if (activeContribution === 'currentCollection') {
-                    return record.category === '收款'
-                      ? { className: CONTRIBUTION_CELL_CLASS }
-                      : {};
-                  }
-                  return record.category !== '收款' && record.category !== '提现'
-                    ? { className: CONTRIBUTION_CELL_CLASS }
-                    : {};
-                },
+                onCell: (record: any) => wxwmCellPropsOf(record),
                 render: (value: number) => {
                   const v = typeof value === 'number' ? value : 0;
                   return (

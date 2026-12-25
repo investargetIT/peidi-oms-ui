@@ -2,7 +2,8 @@ import React from 'react';
 import BatchExportButton, { fetchChannelShops } from '../shared/BatchExportButton';
 import { fetchShopBalances } from '../shared/balanceFetcher';
 import { fetchPromotionGroups } from '../shared/fetchPromotionGroups';
-import ChannelExtendCostApi, { type FinanceFeeFormulaCell } from '@/services/channelExtendCostApi';
+import ChannelExtendCostApi from '@/services/channelExtendCostApi';
+import { loadChannelFormulaRules } from '../common/formulaCells';
 import { buildDyStat } from './batchStatBuilder';
 import { renderDyStatExcel } from './batchExcelRenderer';
 
@@ -36,26 +37,16 @@ const DyBatchExportButton: React.FC<BatchExportButtonProps> = ({ yearMonth }) =>
       const dyStatData = statRes.data || [];
       // 2. 余额对账：老接口 /cost-category-stat 内联余额项（无则回退 queryEndingBalance）
       const balances = await fetchShopBalances(shopId, yearMonth, '抖音');
-      // 前端维护的本期费用额外取数单元格（接口异常时按无配置处理，不阻塞导出）
-      let formulaCells: FinanceFeeFormulaCell[] = [];
-      try {
-        const formulaRes = await ChannelExtendCostApi.getFeeFormulaCells({
-          channel: '抖音',
-          formulaType: 'currentExpense',
-        });
-        if (formulaRes && formulaRes.code === 200 && Array.isArray(formulaRes.data)) {
-          formulaCells = formulaRes.data;
-        }
-      } catch (e) {
-        console.warn('加载抖音本期费用取数单元格配置失败（导出按无自定义配置处理）', e);
-      }
+      // 数据库维护的本期费用 / 本期收款取数规则（接口异常时回退默认逻辑，不阻塞导出）
+      const formulaRules = await loadChannelFormulaRules('抖音');
       const statResult = buildDyStat({
         dyStatData,
         beginningBalance: balances.beginningBalance,
         endingBalance: balances.endingBalance,
         yearMonth,
         shopName,
-        formulaCells,
+        formulaCells: formulaRules.currentExpense || [],
+        collectionFormulaCells: formulaRules.currentCollection || [],
       });
       // 推广费：来自 /cost-category-stat 的 infoName 行（失败返回空，不影响其它 Sheet）
       const promotionGroups = await fetchPromotionGroups({

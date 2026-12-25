@@ -16,6 +16,7 @@ import {
   ContributionAmount,
   ContributionDetailPanel,
   CONTRIBUTION_CELL_CLASS,
+  CONTRIBUTION_KIND_LABEL,
   type ContributionKind,
 } from '../shared/ContributionHighlight';
 import { usePromotionFee } from '../shared/usePromotionFee';
@@ -29,9 +30,12 @@ import {
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
 import {
   dedupeFormulaCellRules,
+  evaluateFormulaCandidates,
   formulaCoordKey,
-  FORMULA_TYPE_CURRENT_EXPENSE,
+  formulaRuleMatchesCell,
+  loadChannelFormulaRules,
 } from '../common/formulaCells';
+import { buildDyFormulaCandidates } from './batchStatBuilder';
 import {
   dyBizDescOf,
   dyColumnMetaOf,
@@ -118,16 +122,6 @@ const dyRowHasColumn = (cat: FinanceDyCostStatVo, yCoord: string) => {
   return (cat.details || []).some((d) => d.name === yCoord);
 };
 
-/** 取明细行某个单元格的值（y 坐标可为任意动态列名） */
-const dyRowCellValueOf = (cat: FinanceDyCostStatVo, yCoord: string) => {
-  if (yCoord === '订单净收入') return dyOrderNetIncomeOf(cat);
-  const v = typeof cat.value === 'number' ? cat.value : 0;
-  if (yCoord === DY_Y_INCOME) return dyIncomeOf(v);
-  if (yCoord === DY_Y_EXPENSE) return dyOutgoOf(v);
-  const detail = (cat.details || []).find((d) => d.name === yCoord);
-  return detail && typeof detail.value === 'number' ? detail.value : 0;
-};
-
 /** 明细行里已由默认公式计入本期费用的单元格 */
 const dyIsRowDefaultExpenseCell = (cat: FinanceDyCostStatVo, yCoord: string) =>
   dyIsExpenseCategory(cat) && (yCoord === DY_Y_INCOME || yCoord === DY_Y_EXPENSE);
@@ -136,25 +130,15 @@ const dyIsRowDefaultExpenseCell = (cat: FinanceDyCostStatVo, yCoord: string) =>
 const dyIsSummaryDefaultExpenseCell = (yCoord: string) =>
   DY_EXPENSE_FEE_COLUMNS.includes(yCoord);
 
-/** 取合计行某列的值（y 坐标为任意动态列名） */
-const dySummaryCellValueOf = (summaryRow: Record<string, number>, yCoord: string) => {
-  if (yCoord === DY_Y_INCOME) {
-    return typeof summaryRow['收入金额'] === 'number' ? summaryRow['收入金额'] : 0;
-  }
-  if (yCoord === DY_Y_EXPENSE) {
-    return typeof summaryRow['支出金额'] === 'number' ? summaryRow['支出金额'] : 0;
-  }
-  return typeof summaryRow[yCoord] === 'number' ? summaryRow[yCoord] : 0;
-};
-
 const dyRuleSelectedOf = (
   rules: FinanceFeeFormulaCell[] | undefined,
   xCoord: string,
   yCoord: string,
-) => {
-  const key = formulaCoordKey(xCoord, yCoord);
-  return (rules || []).some((rule) => rule && formulaCoordKey(rule.xCoord, rule.yCoord) === key);
-};
+  businessDesc?: string,
+) =>
+  (rules || []).some((rule) =>
+    formulaRuleMatchesCell(rule, { xCoord, yCoord, businessDesc }),
+  );
 
 export interface DyExtendCostBaseProps {
   /**
@@ -236,9 +220,10 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
   const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
   const toggleContribution = (kind: ContributionKind) =>
     setActiveContribution((prev) => (prev === kind ? null : kind));
-  // 后端维护的「本期费用」额外取数单元格（抖音 y 坐标可为任意动态列名）
+  // 数据库维护的「本期费用 / 本期收款」取数规则（抖音 y 坐标可为任意动态列名）
   const [formulaCells, setFormulaCells] = useState<FinanceFeeFormulaCell[]>([]);
-  const [editingExpense, setEditingExpense] = useState(false);
+  const [collectionFormulaCells, setCollectionFormulaCells] = useState<FinanceFeeFormulaCell[]>([]);
+  const [editingFormulaType, setEditingFormulaType] = useState<ContributionKind | null>(null);
   const [editingFormulaCells, setEditingFormulaCells] = useState<FinanceFeeFormulaCell[]>([]);
   const [savingFormula, setSavingFormula] = useState(false);
 
@@ -333,7 +318,8 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     setCurrentYearMonth(yearMonth || '');
     setActiveContribution(null);
     setFormulaCells([]);
-    setEditingExpense(false);
+    setCollectionFormulaCells([]);
+    setEditingFormulaType(null);
     setEditingFormulaCells([]);
     setStatModalVisible(true);
     setStatLoading(true);
@@ -349,24 +335,17 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
       }
 
       // —— 明细表：新接口 /dy-cost-stat + 前端维护的本期费用取数单元格 ——
-      const [statRes, formulaRes] = await Promise.all([
+      const [statRes, formulaRules] = await Promise.all([
         ChannelExtendCostApi.getDyCostStat({ shopId, yearMonth }),
-        ChannelExtendCostApi.getFeeFormulaCells({
-          channel,
-          formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
-        }).catch((e) => {
-          console.warn('加载本期费用取数单元格配置失败（按无自定义配置处理）', e);
-          return null;
-        }),
+        loadChannelFormulaRules(channel),
       ]);
       if (statRes.code !== 200) {
         message.error(typeof statRes.data === 'string' ? statRes.data : '获取统计数据失败');
         return;
       }
       setDyStatData(statRes.data || []);
-      if (formulaRes && formulaRes.code === 200 && Array.isArray(formulaRes.data)) {
-        setFormulaCells(formulaRes.data);
-      }
+      setFormulaCells(formulaRules.currentExpense || []);
+      setCollectionFormulaCells(formulaRules.currentCollection || []);
 
       // —— 余额对账：取「各渠道月账单」的期初（上月余额）/ 期末余额 ——
       const balances = await fetchBillBalances({
@@ -413,14 +392,15 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     return names;
   }, [dyStatData]);
 
-  // ============ 本期费用取数逻辑编辑（y 坐标支持任意动态列名） ============
-  const beginEditExpense = () => {
-    setEditingFormulaCells(dedupeFormulaCellRules(formulaCells.map((it) => ({ ...it }))));
-    setEditingExpense(true);
+  // ============ 本期收款 / 本期费用取数逻辑编辑（y 坐标支持任意动态列名） ============
+  const beginEdit = (kind: ContributionKind) => {
+    const source = kind === 'currentCollection' ? collectionFormulaCells : formulaCells;
+    setEditingFormulaCells(dedupeFormulaCellRules(source.map((it) => ({ ...it }))));
+    setEditingFormulaType(kind);
   };
 
-  const cancelEditExpense = () => {
-    setEditingExpense(false);
+  const cancelEdit = () => {
+    setEditingFormulaType(null);
     setEditingFormulaCells([]);
   };
 
@@ -428,10 +408,10 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     xCoord: string,
     yCoord: string,
     businessDesc: string | undefined,
-    isDefaultExpense: boolean,
+    isDefaultCell: boolean,
+    kind: ContributionKind,
   ) => {
-    if (!editingExpense || isDefaultExpense) return;
-    if (!xCoord || !yCoord) return;
+    if (isDefaultCell || !xCoord || !yCoord) return;
     const key = formulaCoordKey(xCoord, yCoord);
     setEditingFormulaCells((prev) => {
       if (prev.some((it) => formulaCoordKey(it.xCoord, it.yCoord) === key)) {
@@ -441,7 +421,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
         ...prev,
         {
           channel,
-          formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
+          formulaType: kind,
           xCoord,
           yCoord,
           businessDesc,
@@ -451,11 +431,13 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
   };
 
   const saveFormulaCells = async () => {
+    if (!editingFormulaType) return;
+    const editingKind = editingFormulaType;
     setSavingFormula(true);
     try {
       const res = await ChannelExtendCostApi.saveFeeFormulaCells({
         channel,
-        formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
+        formulaType: editingKind,
         items: dedupeFormulaCellRules(editingFormulaCells).map((it) => ({
           xCoord: it.xCoord,
           yCoord: it.yCoord,
@@ -464,15 +446,20 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
         })),
       });
       if (res && res.code === 200) {
-        setFormulaCells(Array.isArray(res.data) ? res.data : []);
-        setEditingExpense(false);
+        const saved = Array.isArray(res.data) ? res.data : [];
+        if (editingKind === 'currentCollection') {
+          setCollectionFormulaCells(saved);
+        } else {
+          setFormulaCells(saved);
+        }
+        setEditingFormulaType(null);
         setEditingFormulaCells([]);
-        message.success('本期费用计算逻辑已保存');
+        message.success(`${CONTRIBUTION_KIND_LABEL[editingKind]}计算逻辑已保存`);
       } else {
         message.error(res?.msg || '保存失败');
       }
     } catch (e) {
-      console.error('保存本期费用计算逻辑失败:', e);
+      console.error(`保存${CONTRIBUTION_KIND_LABEL[editingKind]}计算逻辑失败:`, e);
       message.error('保存失败，请稍后重试');
     } finally {
       setSavingFormula(false);
@@ -490,28 +477,53 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
   }) => {
     const { xCoord, yCoord, defaultExpense, collectionHighlight, businessDesc, exists = true } = args;
     if (!exists) return {};
-    const selectedRules = editingExpense ? editingFormulaCells : formulaCells;
-    const selected = dyRuleSelectedOf(selectedRules, xCoord, yCoord);
+    const isDefaultCollectionCell =
+      xCoord !== DY_SUMMARY_X_COORD && yCoord === '订单净收入';
+    const isEditingDefaultCell =
+      editingFormulaType === 'currentExpense'
+        ? !!defaultExpense
+        : editingFormulaType === 'currentCollection'
+          ? isDefaultCollectionCell
+          : false;
+    const selected = editingFormulaType
+      ? dyRuleSelectedOf(editingFormulaCells, xCoord, yCoord, businessDesc)
+      : activeContribution === 'currentCollection'
+        ? dyRuleSelectedOf(collectionFormulaCells, xCoord, yCoord, businessDesc)
+        : activeContribution === 'currentExpense'
+          ? dyRuleSelectedOf(formulaCells, xCoord, yCoord, businessDesc)
+          : false;
+
     let highlighted = false;
-    if (editingExpense || activeContribution === 'currentExpense') {
+    if (editingFormulaType) {
+      highlighted = isEditingDefaultCell || selected;
+    } else if (activeContribution === 'currentExpense') {
       highlighted = !!defaultExpense || selected;
     } else if (activeContribution === 'currentCollection') {
-      highlighted = !!collectionHighlight;
+      highlighted = collectionFormulaCells.length > 0 ? selected : !!collectionHighlight;
     }
-    const editable = editingExpense && !defaultExpense;
+
+    const editable = !!editingFormulaType && !isEditingDefaultCell;
     const className =
       [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
         .filter(Boolean)
         .join(' ') || undefined;
+    const editingLabel = editingFormulaType ? CONTRIBUTION_KIND_LABEL[editingFormulaType] : '';
     return {
       className,
       onClick: editable
-        ? () => toggleDyFormulaCell(xCoord, yCoord, businessDesc, false)
+        ? () =>
+            toggleDyFormulaCell(
+              xCoord,
+              yCoord,
+              businessDesc,
+              false,
+              editingFormulaType as ContributionKind,
+            )
         : undefined,
-      title: editingExpense
-        ? defaultExpense
-          ? '已按默认规则计入本期费用'
-          : '点击选择/取消该金额格（计入本期费用）'
+      title: editingFormulaType
+        ? isEditingDefaultCell
+          ? `已按默认规则计入${editingLabel}`
+          : `点击选择/取消该金额格（计入${editingLabel}）`
         : undefined,
     };
   };
@@ -592,7 +604,8 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     dyDetailColumnNames,
     activeContribution,
     formulaCells,
-    editingExpense,
+    collectionFormulaCells,
+    editingFormulaType,
     editingFormulaCells,
   ]);
 
@@ -764,14 +777,20 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
   //   计算余额 = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息
   //   校验     = 计算余额 - 期末余额
   const dySummary = useMemo(() => {
-    // 本期收款 = 订单净收入合计（仅小额打款按行金额回填，其余取 details 原值）
-    let incomeTotal = 0;
-    const incomeItems: { label: string; value: number }[] = [];
+    const formulaCandidates = buildDyFormulaCandidates({
+      data: dyStatData,
+      summaryRow: dyStatSummaryRow,
+      columnNames: dyDetailColumnNames,
+    });
+
+    // 本期收款：数据库规则；未配置时回退：明细各行「订单净收入」（小额打款按行金额回填）
+    let incomeDefaultTotal = 0;
+    const incomeDefaultItems: { label: string; value: number }[] = [];
     dyStatData.forEach((cat) => {
       const v = dyOrderNetIncomeOf(cat);
-      incomeTotal += v;
+      incomeDefaultTotal += v;
       if (dyHasOrderNetIncome(cat)) {
-        incomeItems.push({
+        incomeDefaultItems.push({
           label:
             cat.name === '小额打款'
               ? `${cat.name}（取行金额回填）`
@@ -780,65 +799,56 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
         });
       }
     });
+    const collectionEval = evaluateFormulaCandidates(collectionFormulaCells, formulaCandidates);
+    const incomeTotal = collectionEval.matched ? collectionEval.total : incomeDefaultTotal;
+    const incomeItems = collectionEval.matched
+      ? collectionEval.items.map((it) => ({ label: it.label, value: it.value }))
+      : incomeDefaultItems;
 
-    // 本期费用 = 合计行五费用列 + 平台费用/推广费用分类行的（支出金额+收入金额）
+    // 本期费用：数据库规则；未配置时回退：合计行五费用列 + 平台/推广费用分类行收支
     let expenseTotal = 0;
     let feeColumnTotal = 0;
-    const feeItems: { label: string; value: number }[] = [];
-    DY_EXPENSE_FEE_COLUMNS.forEach((key) => {
-      const v = typeof dyStatSummaryRow[key] === 'number' ? dyStatSummaryRow[key] : 0;
-      feeColumnTotal += v;
-      feeItems.push({ label: key, value: v });
-    });
-    expenseTotal += feeColumnTotal;
-
     let categoryExpenseTotal = 0;
-    const categoryItems: { label: string; value: number }[] = [];
-    dyStatData.forEach((cat) => {
-      const name = cat.name || '';
-      if (!dyIsExpenseCategory(cat)) return;
-      const v = dyCategoryExpenseOf(cat);
-      categoryExpenseTotal += v;
-      categoryItems.push({
-        label: `${name}（支出金额（出账）+收入金额（入账））`,
-        value: v,
-      });
-    });
-    expenseTotal += categoryExpenseTotal;
-
-    // 自定义取数单元格（前端维护）：x=合计 或 分类/管报名称/业务描述，y=任意动态列名
     let customExpenseTotal = 0;
-    const customItems: { label: string; value: number }[] = [];
-    const seenCustomKeys = new Set<string>();
-    (formulaCells || []).forEach((rule) => {
-      if (!rule || !rule.xCoord || !rule.yCoord) return;
-      const key = formulaCoordKey(rule.xCoord, rule.yCoord);
-      if (seenCustomKeys.has(key)) return;
-      if (rule.xCoord === DY_SUMMARY_X_COORD) {
-        const y = rule.yCoord;
-        const exists =
-          dyDetailColumnNames.includes(y) || y === DY_Y_INCOME || y === DY_Y_EXPENSE;
-        if (!exists || dyIsSummaryDefaultExpenseCell(y)) return;
-        seenCustomKeys.add(key);
-        const value = dySummaryCellValueOf(dyStatSummaryRow, y);
-        customExpenseTotal += value;
-        customItems.push({ label: `${DY_SUMMARY_X_COORD} / ${y}`, value });
-        return;
-      }
-      const cat =
-        dyStatData.find(
-          (c) =>
-            dyRowXCoordOf(c) === rule.xCoord &&
-            (!rule.businessDesc || (c.name || '') === rule.businessDesc),
-        ) || dyStatData.find((c) => dyRowXCoordOf(c) === rule.xCoord);
-      if (!cat || !dyRowHasColumn(cat, rule.yCoord)) return;
-      if (dyIsRowDefaultExpenseCell(cat, rule.yCoord)) return;
-      seenCustomKeys.add(key);
-      const value = dyRowCellValueOf(cat, rule.yCoord);
-      customExpenseTotal += value;
-      customItems.push({ label: `${rule.xCoord} / ${rule.yCoord}`, value });
-    });
-    expenseTotal += customExpenseTotal;
+    let feeItems: { label: string; value: number }[] = [];
+    let categoryItems: { label: string; value: number }[] = [];
+    let customItems: { label: string; value: number }[] = [];
+
+    const expenseEval = evaluateFormulaCandidates(formulaCells, formulaCandidates);
+    if (expenseEval.matched) {
+      const matched = expenseEval.items;
+      feeItems = matched
+        .filter((it) => it.group === 'summary')
+        .map((it) => ({ label: it.label, value: it.value }));
+      categoryItems = matched
+        .filter((it) => it.group === 'category')
+        .map((it) => ({ label: it.label, value: it.value }));
+      customItems = matched
+        .filter((it) => it.group !== 'summary' && it.group !== 'category')
+        .map((it) => ({ label: it.label, value: it.value }));
+      feeColumnTotal = feeItems.reduce((s, it) => s + it.value, 0);
+      categoryExpenseTotal = categoryItems.reduce((s, it) => s + it.value, 0);
+      customExpenseTotal = customItems.reduce((s, it) => s + it.value, 0);
+      expenseTotal = expenseEval.total;
+    } else {
+      DY_EXPENSE_FEE_COLUMNS.forEach((key) => {
+        const v = typeof dyStatSummaryRow[key] === 'number' ? dyStatSummaryRow[key] : 0;
+        feeColumnTotal += v;
+        feeItems.push({ label: key, value: v });
+      });
+      expenseTotal += feeColumnTotal;
+      dyStatData.forEach((cat) => {
+        const name = cat.name || '';
+        if (!dyIsExpenseCategory(cat)) return;
+        const v = dyCategoryExpenseOf(cat);
+        categoryExpenseTotal += v;
+        categoryItems.push({
+          label: `${name}（支出金额（出账）+收入金额（入账））`,
+          value: v,
+        });
+      });
+      expenseTotal += categoryExpenseTotal;
+    }
 
     const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
     const lastMonthBalance = safeNum(beginningBalance);
@@ -882,6 +892,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     dyStatSummaryRow,
     dyDetailColumnNames,
     formulaCells,
+    collectionFormulaCells,
   ]);
 
   // 展开说明时锁死 Modal body 的滚动：body 自带 max-height:74vh + overflow-y:auto，
@@ -1085,7 +1096,8 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
           setLogicVisible(false);
           setActiveContribution(null);
           setFormulaCells([]);
-          setEditingExpense(false);
+          setCollectionFormulaCells([]);
+          setEditingFormulaType(null);
           setEditingFormulaCells([]);
         }}
         footer={null}
@@ -1334,7 +1346,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
               }
               hint={
                 activeContribution === 'currentExpense'
-                  ? '可在「抖音费用明细」右上角点击「编辑本期费用」，再点击金额格（合计行或明细行任意列）选择或取消，最后点保存。'
+                  ? '可在「抖音费用明细」右上角点击「编辑本期费用 / 编辑本期收款」，再点击金额格（合计行或明细行任意列）选择或取消，最后点保存。'
                   : undefined
               }
               total={
@@ -1449,10 +1461,10 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                   </span>
                 )}
               </span>
-              {editingExpense ? (
+              {editingFormulaType ? (
                 <Space size={8} style={{ fontWeight: 'normal' }}>
                   <span style={{ fontSize: 12, color: '#8c6d1f' }}>
-                    点击金额格选择/取消，选好后点保存（滑过不高亮）
+                    当前编辑：{CONTRIBUTION_KIND_LABEL[editingFormulaType]}；点击金额格选择/取消，选好后点保存（滑过不高亮）
                   </span>
                   <Button
                     type="primary"
@@ -1462,19 +1474,27 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                   >
                     保存
                   </Button>
-                  <Button size="small" onClick={cancelEditExpense} disabled={savingFormula}>
+                  <Button size="small" onClick={cancelEdit} disabled={savingFormula}>
                     取消
                   </Button>
                 </Space>
               ) : (
-                <Button
-                  size="small"
-                  style={{ fontWeight: 'normal' }}
-                  disabled={statLoading || !dyStatData.length}
-                  onClick={beginEditExpense}
-                >
-                  编辑本期费用
-                </Button>
+                <Space size={8} style={{ fontWeight: 'normal' }}>
+                  <Button
+                    size="small"
+                    disabled={statLoading || !dyStatData.length}
+                    onClick={() => beginEdit('currentExpense')}
+                  >
+                    编辑本期费用
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={statLoading || !dyStatData.length}
+                    onClick={() => beginEdit('currentCollection')}
+                  >
+                    编辑本期收款
+                  </Button>
+                </Space>
               )}
             </div>
             <Table
@@ -1759,7 +1779,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                     的各行「支出金额（出账）+ 收入金额（入账）」，再加自定义取数单元格。
                   </div>
                   <div>
-                    · 点「抖音费用明细」右上角「编辑本期费用」后，可点击合计行或明细行任意金额格
+                    · 点「抖音费用明细」右上角「编辑本期费用 / 编辑本期收款」后，可点击合计行或明细行任意金额格
                     选择/取消，点「保存」写入后端；y 坐标支持任意动态列名（不必是收入/支出/计算结果）。
                   </div>
                   <div>

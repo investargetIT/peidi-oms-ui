@@ -9,6 +9,13 @@ import ChannelExtendCostApi, {
   type ShopVo,
 } from '@/services/channelExtendCostApi';
 import { displayShopName } from '../common/shopNameMap';
+import {
+  formulaRuleMatchesCell,
+  loadChannelFormulaRules,
+  type ChannelFormulaRules,
+} from '../common/formulaCells';
+import { useFormulaCellEditing } from '../common/useFormulaCellEditing';
+import FormulaEditToolbar from '../shared/FormulaEditToolbar';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import {
   ContributionAmount,
@@ -68,6 +75,14 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
   const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
   const toggleContribution = (kind: ContributionKind) =>
     setActiveContribution((prev) => (prev === kind ? null : kind));
+  // 数据库维护的「本期收款 / 本期费用」取数规则
+  const [formulaRules, setFormulaRules] = useState<ChannelFormulaRules>({});
+  const formulaEditing = useFormulaCellEditing({
+    channel,
+    rules: formulaRules,
+    onSaved: (kind, saved) =>
+      setFormulaRules((prev) => ({ ...prev, [kind]: saved })),
+  });
 
   const [searchAccountType, setSearchAccountType] = useState<string>('');
   const [searchShopId, setSearchShopId] = useState<number | undefined>(undefined);
@@ -147,6 +162,8 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
     setActiveContribution(null);
+    setFormulaRules({});
+    formulaEditing.cancelEdit();
     setStatModalVisible(true);
     setStatLoading(true);
     try {
@@ -159,12 +176,16 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
         return;
       }
 
-      // —— 明细：新接口 /kuaishou-cost-stat ——
-      const statRes = await ChannelExtendCostApi.getKuaishouCostStat({ shopId, yearMonth });
+      // —— 明细：新接口 /kuaishou-cost-stat + 数据库取数规则 ——
+      const [statRes, rules] = await Promise.all([
+        ChannelExtendCostApi.getKuaishouCostStat({ shopId, yearMonth }),
+        loadChannelFormulaRules(channel),
+      ]);
       if (statRes.code !== 200) {
         message.error(typeof statRes.data === 'string' ? statRes.data : '获取统计数据失败');
         return;
       }
+      setFormulaRules(rules || {});
       setKuaishouStatData(statRes.data || []);
 
       // —— 余额对账：取「各渠道月账单」的期初（上月余额）/ 期末余额 ——
@@ -195,11 +216,69 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
         endingBalance,
         yearMonth: currentYearMonth,
         shopName: currentShopName,
+        formulaRules,
       }),
-    [kuaishouStatData, beginningBalance, endingBalance, currentYearMonth, currentShopName],
+    [kuaishouStatData, beginningBalance, endingBalance, currentYearMonth, currentShopName, formulaRules],
   );
   const kuaishouSummary = kuaishouStatResult.summary;
   const kuaishouStatRows = kuaishouStatResult;
+
+  const kuaishouFormulaCellOf = (record: any, yCoord: '收入' | '支出') => ({
+    xCoord: [record.category, record.name, record.businessDesc || ''].join('/'),
+    yCoord,
+    businessDesc: record.businessDesc,
+  });
+
+  const kuaishouDefaultCellOf = (
+    yCoord: '收入' | '支出',
+    kind: 'currentCollection' | 'currentExpense' | null,
+  ) => {
+    if (!kind) return false;
+    return (
+      (kind === 'currentCollection' && yCoord === '收入') ||
+      (kind === 'currentExpense' && yCoord === '支出')
+    );
+  };
+
+  const kuaishouCellPropsOf = (record: any, yCoord: '收入' | '支出') => {
+    const cell = kuaishouFormulaCellOf(record, yCoord);
+    const isDefault = kuaishouDefaultCellOf(yCoord, formulaEditing.editingKind);
+    let highlighted = false;
+    if (formulaEditing.editingKind) {
+      highlighted = isDefault || formulaEditing.isCellSelectedInEditing(cell);
+    } else if (activeContribution) {
+      const rules =
+        activeContribution === 'currentCollection'
+          ? formulaRules.currentCollection
+          : formulaRules.currentExpense;
+      const targetY = activeContribution === 'currentCollection' ? '收入' : '支出';
+      if (yCoord === targetY) {
+        highlighted =
+          rules && rules.length > 0
+            ? rules.some((r) => formulaRuleMatchesCell(r, cell))
+            : true;
+      }
+    }
+    const editable = !!formulaEditing.editingKind && !isDefault;
+    const editingLabel =
+      formulaEditing.editingKind === 'currentCollection'
+        ? '本期收款'
+        : formulaEditing.editingKind === 'currentExpense'
+          ? '本期费用'
+          : '';
+    return {
+      className:
+        [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
+          .filter(Boolean)
+          .join(' ') || undefined,
+      onClick: editable ? () => formulaEditing.toggleCell(cell) : undefined,
+      title: formulaEditing.editingKind
+        ? isDefault
+          ? `已按默认规则计入${editingLabel}`
+          : `点击选择/取消该金额格（计入${editingLabel}）`
+        : undefined,
+    };
+  };
 
   useEffect(() => {
     fetchChannelData();
@@ -710,13 +789,23 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
             onClose={() => setActiveContribution(null)}
           />
 
-          <div className="stat-section-title">
-            快手费用统计
-            {kuaishouStatRows.rows.length > 0 && (
-              <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
-                （共 {kuaishouStatRows.rows.length} 项，最下面一行【合计】为收入 / 支出总和）
-              </span>
-            )}
+          <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
+            <span>
+              快手费用统计
+              {kuaishouStatRows.rows.length > 0 && (
+                <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
+                  （共 {kuaishouStatRows.rows.length} 项，最下面一行【合计】为收入 / 支出总和）
+                </span>
+              )}
+            </span>
+            <FormulaEditToolbar
+              editingKind={formulaEditing.editingKind}
+              saving={formulaEditing.saving}
+              disabled={statLoading || !kuaishouStatRows.rows.length}
+              onBegin={formulaEditing.beginEdit}
+              onCancel={formulaEditing.cancelEdit}
+              onSave={formulaEditing.save}
+            />
           </div>
           <Table
             columns={[
@@ -755,10 +844,7 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
                 key: 'income',
                 width: 120,
                 align: 'right' as const,
-                onCell: () =>
-                  activeContribution === 'currentCollection'
-                    ? { className: CONTRIBUTION_CELL_CLASS }
-                    : {},
+                onCell: (record: any) => kuaishouCellPropsOf(record, '收入'),
                 render: (value: number) => {
                   const v = typeof value === 'number' ? value : 0;
                   return (
@@ -780,10 +866,7 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
                 key: 'expense',
                 width: 120,
                 align: 'right' as const,
-                onCell: () =>
-                  activeContribution === 'currentExpense'
-                    ? { className: CONTRIBUTION_CELL_CLASS }
-                    : {},
+                onCell: (record: any) => kuaishouCellPropsOf(record, '支出'),
                 render: (value: number) => {
                   const v = typeof value === 'number' ? value : 0;
                   return (
