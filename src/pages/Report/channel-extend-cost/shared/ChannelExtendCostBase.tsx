@@ -19,7 +19,7 @@ import {
   formulaCoordKey,
   isFormulaEditableY,
   isRecordCellSelected,
-  FORMULA_TYPE_CURRENT_EXPENSE,
+  loadChannelFormulaRules,
   FORMULA_Y_CALCULATE,
   FORMULA_Y_TOTAL_EXPENSE,
   FORMULA_Y_TOTAL_INCOME,
@@ -29,6 +29,7 @@ import {
   ContributionAmount,
   ContributionDetailPanel,
   CONTRIBUTION_CELL_CLASS,
+  CONTRIBUTION_KIND_LABEL,
   type ContributionKind,
 } from './ContributionHighlight';
 import {
@@ -109,10 +110,11 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
   const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
   const toggleContribution = (kind: ContributionKind) =>
     setActiveContribution((prev) => (prev === kind ? null : kind));
-  // 后端维护的「本期费用」额外取数单元格
+  // 后端维护的「本期费用 / 本期收款」取数单元格（数据库驱动）
   const [formulaCells, setFormulaCells] = useState<FinanceFeeFormulaCell[]>([]);
-  // 编辑本期费用：点击明细表金额格选择/取消，保存后写入后端
-  const [editingExpense, setEditingExpense] = useState(false);
+  const [collectionFormulaCells, setCollectionFormulaCells] = useState<FinanceFeeFormulaCell[]>([]);
+  // 编辑本期费用 / 本期收款：点击明细表金额格选择/取消，保存后写入后端
+  const [editingFormulaType, setEditingFormulaType] = useState<ContributionKind | null>(null);
   const [editingFormulaCells, setEditingFormulaCells] = useState<FinanceFeeFormulaCell[]>([]);
   const [savingFormula, setSavingFormula] = useState(false);
 
@@ -204,33 +206,27 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
     setCurrentChannel(ch || '');
     setActiveContribution(null);
     setFormulaCells([]);
-    setEditingExpense(false);
+    setCollectionFormulaCells([]);
+    setEditingFormulaType(null);
     setEditingFormulaCells([]);
     setStatModalVisible(true);
     setStatLoading(true);
     try {
-      const [statRes, formulaRes] = await Promise.all([
+      const [statRes, formulaRules] = await Promise.all([
         ChannelExtendCostApi.getCostCategoryStat({
           shopId: shopId!,
           yearMonth: yearMonth!,
           channel,
         }),
-        ChannelExtendCostApi.getFeeFormulaCells({
-          channel,
-          formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
-        }).catch((e) => {
-          console.warn('加载本期费用取数单元格配置失败（按无自定义配置处理）', e);
-          return null;
-        }),
+        loadChannelFormulaRules(channel),
       ]);
 
       if (statRes.code !== 200) {
         message.error('获取统计数据失败');
         return;
       }
-      if (formulaRes && formulaRes.code === 200 && Array.isArray(formulaRes.data)) {
-        setFormulaCells(formulaRes.data);
-      }
+      setFormulaCells(formulaRules.currentExpense || []);
+      setCollectionFormulaCells(formulaRules.currentCollection || []);
 
       // 过滤掉旧接口内联的余额项（PDD_BALANCE / PDD_LAST_BALANCE），余额改由月账单接口提供
       const detailData = (statRes.data || []).filter(
@@ -267,6 +263,7 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
         channel: currentChannel,
         shopName: currentShopName,
         formulaCells,
+        collectionFormulaCells,
       }),
     [
       statDataSource,
@@ -276,28 +273,31 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
       currentChannel,
       currentShopName,
       formulaCells,
+      collectionFormulaCells,
     ],
   );
 
-  // ============ 本期费用取数逻辑编辑 ============
-  const beginEditExpense = () => {
-    setEditingFormulaCells(
-      dedupeFormulaCellRules(formulaCells.map((it) => ({ ...it }))),
-    );
-    setEditingExpense(true);
+  // ============ 本期收款 / 本期费用取数逻辑编辑 ============
+  const beginEdit = (kind: ContributionKind) => {
+    const source = kind === 'currentCollection' ? collectionFormulaCells : formulaCells;
+    setEditingFormulaCells(dedupeFormulaCellRules(source.map((it) => ({ ...it }))));
+    setEditingFormulaType(kind);
   };
 
-  const cancelEditExpense = () => {
-    setEditingExpense(false);
+  const cancelEdit = () => {
+    setEditingFormulaType(null);
     setEditingFormulaCells([]);
   };
 
-  const defaultExpenseCellOf = (record: any, yCoord: string) =>
-    yCoord === FORMULA_Y_CALCULATE && summaryGroups[1].codes.includes(record?.businessCode);
+  const defaultCellOf = (record: any, yCoord: string, kind: ContributionKind | null) => {
+    if (!kind || yCoord !== FORMULA_Y_CALCULATE) return false;
+    const groupIndex = kind === 'currentCollection' ? 0 : 1;
+    return summaryGroups[groupIndex].codes.includes(record?.businessCode);
+  };
 
   const toggleFormulaCell = (record: any, yCoord: string) => {
-    if (!editingExpense || !isFormulaEditableY(yCoord)) return;
-    if (defaultExpenseCellOf(record, yCoord)) return;
+    if (!editingFormulaType || !isFormulaEditableY(yCoord)) return;
+    if (defaultCellOf(record, yCoord, editingFormulaType)) return;
     const xCoord = buildFormulaXCoord(record);
     if (!xCoord) return;
     const key = formulaCoordKey(xCoord, yCoord);
@@ -309,10 +309,9 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
         ...prev,
         {
           channel,
-          formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
+          formulaType: editingFormulaType,
           xCoord,
           yCoord,
-          businessCode: record.businessCode,
           businessDesc: record.businessDesc,
         },
       ];
@@ -320,11 +319,13 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
   };
 
   const saveFormulaCells = async () => {
+    if (!editingFormulaType) return;
+    const editingKind = editingFormulaType;
     setSavingFormula(true);
     try {
       const res = await ChannelExtendCostApi.saveFeeFormulaCells({
         channel,
-        formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
+        formulaType: editingKind,
         items: dedupeFormulaCellRules(editingFormulaCells).map((it) => ({
           xCoord: it.xCoord,
           yCoord: it.yCoord,
@@ -333,15 +334,20 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
         })),
       });
       if (res && res.code === 200) {
-        setFormulaCells(Array.isArray(res.data) ? res.data : []);
-        setEditingExpense(false);
+        const saved = Array.isArray(res.data) ? res.data : [];
+        if (editingKind === 'currentCollection') {
+          setCollectionFormulaCells(saved);
+        } else {
+          setFormulaCells(saved);
+        }
+        setEditingFormulaType(null);
         setEditingFormulaCells([]);
-        message.success('本期费用计算逻辑已保存');
+        message.success(`${CONTRIBUTION_KIND_LABEL[editingKind]}计算逻辑已保存`);
       } else {
         message.error(res?.msg || '保存失败');
       }
     } catch (e) {
-      console.error('保存本期费用计算逻辑失败:', e);
+      console.error(`保存${CONTRIBUTION_KIND_LABEL[editingKind]}计算逻辑失败:`, e);
       message.error('保存失败，请稍后重试');
     } finally {
       setSavingFormula(false);
@@ -349,43 +355,55 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
   };
 
   const cellHighlightedOf = (record: any, yCoord: string) => {
-    if (editingExpense) {
+    if (editingFormulaType) {
       return (
-        defaultExpenseCellOf(record, yCoord) ||
+        defaultCellOf(record, yCoord, editingFormulaType) ||
         isRecordCellSelected(record, yCoord, editingFormulaCells)
       );
     }
     if (activeContribution === 'currentExpense') {
-      return (
-        defaultExpenseCellOf(record, yCoord) ||
-        isRecordCellSelected(record, yCoord, formulaCells)
-      );
+      if (formulaCells.length > 0) {
+        const hasDefaultRule = formulaCells.some(
+          (r) => r.businessCode && summaryGroups[1].codes.includes(r.businessCode),
+        );
+        return (
+          isRecordCellSelected(record, yCoord, formulaCells) ||
+          (!hasDefaultRule && defaultCellOf(record, yCoord, 'currentExpense'))
+        );
+      }
+      return defaultCellOf(record, yCoord, 'currentExpense');
     }
     if (activeContribution === 'currentCollection') {
-      return (
-        yCoord === FORMULA_Y_CALCULATE && summaryGroups[0].codes.includes(record?.businessCode)
-      );
+      if (collectionFormulaCells.length > 0) {
+        const hasDefaultRule = collectionFormulaCells.some(
+          (r) => r.businessCode && summaryGroups[0].codes.includes(r.businessCode),
+        );
+        return (
+          isRecordCellSelected(record, yCoord, collectionFormulaCells) ||
+          (!hasDefaultRule && defaultCellOf(record, yCoord, 'currentCollection'))
+        );
+      }
+      return defaultCellOf(record, yCoord, 'currentCollection');
     }
     return false;
   };
 
   const amountCellPropsOf = (record: any, yCoord: string) => {
     const highlighted = cellHighlightedOf(record, yCoord);
+    const editingLabel = editingFormulaType ? CONTRIBUTION_KIND_LABEL[editingFormulaType] : '';
+    const isDefaultCell = defaultCellOf(record, yCoord, editingFormulaType);
     const editable =
-      editingExpense && isFormulaEditableY(yCoord) && !defaultExpenseCellOf(record, yCoord);
+      !!editingFormulaType && isFormulaEditableY(yCoord) && !isDefaultCell;
     const classes = [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
       .filter(Boolean)
       .join(' ');
     return {
       className: classes || undefined,
-      onClick:
-        editingExpense && isFormulaEditableY(yCoord)
-          ? () => toggleFormulaCell(record, yCoord)
-          : undefined,
-      title: editingExpense
-        ? defaultExpenseCellOf(record, yCoord)
-          ? '已按默认规则计入本期费用'
-          : '点击选择/取消该金额格（计入本期费用）'
+      onClick: editable ? () => toggleFormulaCell(record, yCoord) : undefined,
+      title: editingFormulaType
+        ? isDefaultCell
+          ? `已按默认规则计入${editingLabel}`
+          : `点击选择/取消该金额格（计入${editingLabel}）`
         : undefined,
     };
   };
@@ -579,7 +597,8 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
           setLogicVisible(false);
           setActiveContribution(null);
           setFormulaCells([]);
-          setEditingExpense(false);
+          setCollectionFormulaCells([]);
+          setEditingFormulaType(null);
           setEditingFormulaCells([]);
         }}
         footer={null}
@@ -708,7 +727,7 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                     所有浅橙行「计算结果」相加（通常是负数，保留负号，不要取绝对值）。
                   </div>
                   <div>
-                    · 明细表右上角「编辑本期费用」：点击金额格（计算结果 / 收入金额 / 支出金额）选择或取消，
+                    · 明细表右上角「编辑本期费用 / 编辑本期收款」：点击金额格（计算结果 / 收入金额 / 支出金额）选择或取消，
                     点「保存」后写入后端；自定义金额格会额外计入本期费用。
                   </div>
                   <div>· 浅蓝色行 = 提现：提现 = 所有浅蓝行「计算结果」相加。</div>
@@ -909,7 +928,7 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
             }
             hint={
               activeContribution === 'currentExpense'
-                ? '可在「业务编码明细」右上角点击「编辑本期费用」，再点击金额格选择或取消，最后点保存。'
+                ? '可在「业务编码明细」右上角点击「编辑本期费用 / 编辑本期收款」，再点击金额格选择或取消，最后点保存。'
                 : undefined
             }
             total={
@@ -933,10 +952,10 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
 
           <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
             <span>业务编码明细</span>
-            {editingExpense ? (
+            {editingFormulaType ? (
               <Space size={8} style={{ fontWeight: 'normal' }}>
                 <span style={{ fontSize: 12, color: '#8c6d1f' }}>
-                  点击金额格选择/取消，选好后点保存（滑过不高亮）
+                  当前编辑：{CONTRIBUTION_KIND_LABEL[editingFormulaType]}；点击金额格选择/取消，选好后点保存（滑过不高亮）
                 </span>
                 <Button
                   type="primary"
@@ -946,19 +965,27 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                 >
                   保存
                 </Button>
-                <Button size="small" onClick={cancelEditExpense} disabled={savingFormula}>
+                <Button size="small" onClick={cancelEdit} disabled={savingFormula}>
                   取消
                 </Button>
               </Space>
             ) : (
-              <Button
-                size="small"
-                style={{ fontWeight: 'normal' }}
-                disabled={statLoading || !statDataSource.length}
-                onClick={beginEditExpense}
-              >
-                编辑本期费用
-              </Button>
+              <Space size={8} style={{ fontWeight: 'normal' }}>
+                <Button
+                  size="small"
+                  disabled={statLoading || !statDataSource.length}
+                  onClick={() => beginEdit('currentExpense')}
+                >
+                  编辑本期费用
+                </Button>
+                <Button
+                  size="small"
+                  disabled={statLoading || !statDataSource.length}
+                  onClick={() => beginEdit('currentCollection')}
+                >
+                  编辑本期收款
+                </Button>
+              </Space>
             )}
           </div>
 

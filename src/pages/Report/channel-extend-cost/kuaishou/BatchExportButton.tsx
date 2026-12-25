@@ -2,6 +2,7 @@ import React from 'react';
 import BatchExportButton, { fetchChannelShops } from '../shared/BatchExportButton';
 import { fetchShopBalances } from '../shared/balanceFetcher';
 import ChannelExtendCostApi from '@/services/channelExtendCostApi';
+import { loadChannelFormulaRules } from '../common/formulaCells';
 import { buildKuaishouStat } from './batchStatBuilder';
 import { renderKuaishouStatExcel } from './batchExcelRenderer';
 
@@ -35,12 +36,14 @@ const KuaishouBatchExportButton: React.FC<BatchExportButtonProps> = ({ yearMonth
       const kuaishouStatData = statRes.data || [];
       // 2. 余额对账：老接口 /cost-category-stat 内联余额项（无则回退 queryEndingBalance）
       const balances = await fetchShopBalances(shopId, yearMonth, "快手");
+      const formulaRules = await loadChannelFormulaRules('快手');
       const statResult = buildKuaishouStat({
         kuaishouStatData,
         beginningBalance: balances.beginningBalance,
         endingBalance: balances.endingBalance,
         yearMonth,
         shopName,
+        formulaRules,
       });
       return renderKuaishouStatExcel(statResult);
     }}

@@ -3,6 +3,7 @@ import BatchExportButton from '../shared/BatchExportButton';
 import { fetchShopBalances } from '../shared/balanceFetcher';
 import { fetchPromotionGroups } from '../shared/fetchPromotionGroups';
 import ChannelExtendCostApi from '@/services/channelExtendCostApi';
+import { loadChannelFormulaRules } from '../common/formulaCells';
 import { buildZfbStat } from './batchStatBuilder';
 import { renderZfbStatExcel } from './batchExcelRenderer';
 
@@ -67,12 +68,14 @@ const ZfbBatchExportButton: React.FC<BatchExportButtonProps> = ({ yearMonth }) =
         beginningBalance = balances.beginningBalance;
         endingBalance = balances.endingBalance;
       }
+      const formulaRules = await loadChannelFormulaRules('支付宝');
       const statResult = buildZfbStat({
         zfbStatData,
         beginningBalance,
         endingBalance,
         yearMonth,
         shopName,
+        formulaRules,
       });
       // 推广费：天猫推广费挂在支付宝账单上，channel 传「支付宝」
       const promotionGroups = await fetchPromotionGroups({

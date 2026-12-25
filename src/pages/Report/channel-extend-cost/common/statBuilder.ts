@@ -11,13 +11,14 @@ import { groupPromotionRows, splitStatData, type PromotionFeeGroup } from './pro
 import { resolveCustomFeeClassification } from './customFeeMapping';
 import {
   buildFormulaXCoord,
-  formulaCellKeyOfRecord,
+  evaluateFormulaCandidates,
   formulaCellValue,
-  formulaCoordKey,
-  isFormulaEditableY,
   FORMULA_Y_CALCULATE,
+  FORMULA_Y_TOTAL_INCOME,
+  FORMULA_Y_TOTAL_EXPENSE,
   FORMULA_Y_INCOME_SUM,
   FORMULA_Y_EXPENSE_SUM,
+  type FormulaCellCandidate,
   type FormulaCellRuleLike,
 } from './formulaCells';
 
@@ -118,6 +119,8 @@ export interface BuildStatResultArgs {
    * 命中的单元格金额会额外计入本期费用（已由默认扣款编码计入的格子不重复计）。
    */
   formulaCells?: FormulaCellRuleLike[];
+  /** 数据库维护的本期收款取数规则；不传 / 空数组时回退历史默认逻辑 */
+  collectionFormulaCells?: FormulaCellRuleLike[];
 }
 
 /**
@@ -212,51 +215,87 @@ export function buildStatResult(args: BuildStatResultArgs): StatResult {
     };
   });
 
-  // === 3. 汇总 3 类（按业务编码聚合 calculate）+ 自定义取数单元格 ===
-  const collectionTotal = detailData
+  // === 3. 汇总 3 类（优先按数据库取数规则；未配置时回退历史默认逻辑） ===
+  const pddYCoords = [
+    FORMULA_Y_CALCULATE,
+    FORMULA_Y_TOTAL_INCOME,
+    FORMULA_Y_TOTAL_EXPENSE,
+    FORMULA_Y_INCOME_SUM,
+    FORMULA_Y_EXPENSE_SUM,
+  ];
+  const formulaCandidates: FormulaCellCandidate[] = detail.flatMap((row) =>
+    pddYCoords.map((yCoord) => ({
+      xCoord: buildFormulaXCoord(row),
+      yCoord,
+      value: formulaCellValue(row, yCoord),
+      businessCode: row.businessCode,
+      businessDesc: row.businessDesc,
+      label:
+        yCoord === FORMULA_Y_CALCULATE
+          ? `${row.businessCode} ${row.businessDesc || ''}`.trim()
+          : `${row.businessCode} ${row.businessDesc || ''}（${yCoord}）`.trim(),
+    })),
+  );
+
+  const collectionDefaultItems = detailData
     .filter((it) => summaryGroups[0].codes.includes(it.businessCode))
-    .reduce((s, it) => s + (it.calculate || 0), 0);
-  const deductionTotalBase = detailData
+    .map((it) => ({
+      label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
+      value: it.calculate || 0,
+    }));
+  const expenseDefaultItems = detailData
     .filter((it) => summaryGroups[1].codes.includes(it.businessCode))
-    .reduce((s, it) => s + (it.calculate || 0), 0);
+    .map((it) => ({
+      label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
+      value: it.calculate || 0,
+    }));
+  const collectionEval = evaluateFormulaCandidates(
+    args.collectionFormulaCells,
+    formulaCandidates,
+  );
+  const collectDefaultCodes = summaryGroups[0].codes;
+  const hasCollectionDefaultRule = (args.collectionFormulaCells || []).some(
+    (r) => r.businessCode && collectDefaultCodes.includes(r.businessCode),
+  );
+  // 迁移过渡：若数据库只有历史自定义规则、尚未执行全量种子 SQL，则保留「默认规则 + 自定义」口径
+  const useCollectionRules = collectionEval.matched && hasCollectionDefaultRule;
+
+  const expenseDefaultCodes = summaryGroups[1].codes;
+  const hasExpenseDefaultRule = (args.formulaCells || []).some(
+    (r) => r.businessCode && expenseDefaultCodes.includes(r.businessCode),
+  );
+  const expenseEval = evaluateFormulaCandidates(args.formulaCells, formulaCandidates);
+  let expenseCustomEval = { total: 0, items: [] as { label: string; value: number }[] };
+  let useExpenseRules = expenseEval.matched;
+  if (expenseEval.matched && !hasExpenseDefaultRule) {
+    useExpenseRules = false;
+    // 排除默认编码的「计算结果」单元格，避免与默认逻辑重复计入
+    const customCandidates = formulaCandidates.filter(
+      (c) =>
+        !(expenseDefaultCodes.includes(c.businessCode || '') && c.yCoord === FORMULA_Y_CALCULATE),
+    );
+    const customEval = evaluateFormulaCandidates(args.formulaCells, customCandidates);
+    expenseCustomEval = {
+      total: customEval.total,
+      items: customEval.items.map((it) => ({ label: it.label, value: it.value })),
+    };
+  }
+
+  const collectionTotal = useCollectionRules
+    ? collectionEval.total
+    : collectionDefaultItems.reduce((s, it) => s + it.value, 0);
+  const deductionTotal = useExpenseRules
+    ? expenseEval.total
+    : expenseDefaultItems.reduce((s, it) => s + it.value, 0) + expenseCustomEval.total;
+  const collectionItems = useCollectionRules
+    ? collectionEval.items.map((it) => ({ label: it.label, value: it.value }))
+    : collectionDefaultItems;
+  const expenseItems = useExpenseRules
+    ? expenseEval.items.map((it) => ({ label: it.label, value: it.value }))
+    : [...expenseDefaultItems, ...expenseCustomEval.items];
   const withdrawTotal = detailData
     .filter((it) => summaryGroups[2].codes.includes(it.businessCode))
     .reduce((s, it) => s + (it.calculate || 0), 0);
-
-  // 自定义取数单元格：命中的金额格计入本期费用；已由默认扣款编码计入的「计算结果」不重复计
-  const defaultExpenseCellKeys = new Set(
-    detail
-      .filter((it) => summaryGroups[1].codes.includes(it.businessCode))
-      .map((it) => formulaCellKeyOfRecord(it, FORMULA_Y_CALCULATE)),
-  );
-  const customExpenseItems: { label: string; value: number }[] = [];
-  const seenCustomCellKeys = new Set<string>();
-  (args.formulaCells || []).forEach((rule) => {
-    if (!rule || !rule.xCoord || !rule.yCoord) return;
-    if (
-      !isFormulaEditableY(rule.yCoord) &&
-      rule.yCoord !== FORMULA_Y_INCOME_SUM &&
-      rule.yCoord !== FORMULA_Y_EXPENSE_SUM
-    ) {
-      return;
-    }
-    const key = formulaCoordKey(rule.xCoord, rule.yCoord);
-    if (seenCustomCellKeys.has(key) || defaultExpenseCellKeys.has(key)) return;
-    const row =
-      detail.find(
-        (it) =>
-          buildFormulaXCoord(it) === rule.xCoord &&
-          (!rule.businessCode || it.businessCode === rule.businessCode),
-      ) || detail.find((it) => buildFormulaXCoord(it) === rule.xCoord);
-    if (!row) return;
-    seenCustomCellKeys.add(key);
-    customExpenseItems.push({
-      label: `${row.businessCode} ${row.businessDesc || ''}（${rule.yCoord}·自定义）`.trim(),
-      value: formulaCellValue(row, rule.yCoord),
-    });
-  });
-  const customExpenseTotal = customExpenseItems.reduce((s, it) => s + it.value, 0);
-  const deductionTotal = deductionTotalBase + customExpenseTotal;
 
   const lastMonthBalance = beginningBalance || 0;
   const currentMonthEndBalance = endingBalance || 0;
@@ -278,21 +317,8 @@ export function buildStatResult(args: BuildStatResultArgs): StatResult {
     calculatedBalance,
     checkDiff,
     breakdown: {
-      collection: detailData
-        .filter((it) => summaryGroups[0].codes.includes(it.businessCode))
-        .map((it) => ({
-          label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
-          value: it.calculate || 0,
-        })),
-      expense: [
-        ...detailData
-          .filter((it) => summaryGroups[1].codes.includes(it.businessCode))
-          .map((it) => ({
-            label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
-            value: it.calculate || 0,
-          })),
-        ...customExpenseItems,
-      ],
+      collection: collectionItems,
+      expense: expenseItems,
       withdraw: detailData
         .filter((it) => summaryGroups[2].codes.includes(it.businessCode))
         .map((it) => ({

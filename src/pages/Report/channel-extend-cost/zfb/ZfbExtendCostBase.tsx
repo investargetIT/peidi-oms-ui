@@ -27,7 +27,15 @@ import {
   LogicBalanceSource,
 } from '../shared/LogicInfoModal';
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
-import { ZFB_FEE_TYPE_GROUPS, resolveZfbRowMeta } from './batchStatBuilder';
+import { ZFB_FEE_TYPE_GROUPS, resolveZfbRowMeta, buildZfbFormulaCandidates } from './batchStatBuilder';
+import {
+  evaluateFormulaCandidates,
+  formulaRuleMatchesCell,
+  loadChannelFormulaRules,
+  type ChannelFormulaRules,
+} from '../common/formulaCells';
+import { useFormulaCellEditing } from '../common/useFormulaCellEditing';
+import FormulaEditToolbar from '../shared/FormulaEditToolbar';
 
 // 「费用分类」映射（分类 → 推广费用 / 平台费用 / 其他）已抽到 batchStatBuilder
 // （ZFB_FEE_TYPE_GROUPS / ZFB_FEE_TYPE_MAP），弹窗与「批量导出」共用同一份，
@@ -83,6 +91,14 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
   const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
   const toggleContribution = (kind: ContributionKind) =>
     setActiveContribution((prev) => (prev === kind ? null : kind));
+  // 数据库维护的「本期收款 / 本期费用」取数规则
+  const [formulaRules, setFormulaRules] = useState<ChannelFormulaRules>({});
+  const formulaEditing = useFormulaCellEditing({
+    channel,
+    rules: formulaRules,
+    onSaved: (kind, saved) =>
+      setFormulaRules((prev) => ({ ...prev, [kind]: saved })),
+  });
 
   // 各平台推广费（GET /cost-category-stat 中 infoName 不为 null 的行）
   const { promotionGroups, promotionLoading, loadPromotionFee, resetPromotionFee } =
@@ -170,6 +186,8 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
     setActiveContribution(null);
+    setFormulaRules({});
+    formulaEditing.cancelEdit();
     setStatModalVisible(true);
     setStatLoading(true);
     resetPromotionFee();
@@ -183,15 +201,19 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
         return;
       }
 
-      // —— 明细/汇总：新接口 /bill/zfb/detail-summary ——
-      const res = await ChannelExtendCostApi.getZfbCostStat({
-        financeBillConfigId,
-        billDate: yearMonth,
-      });
+      // —— 明细/汇总：新接口 /bill/zfb/detail-summary + 数据库取数规则 ——
+      const [res, rules] = await Promise.all([
+        ChannelExtendCostApi.getZfbCostStat({
+          financeBillConfigId,
+          billDate: yearMonth,
+        }),
+        loadChannelFormulaRules(channel),
+      ]);
       if (res.code !== 200) {
         message.error(typeof res.data === 'string' ? res.data : '获取统计数据失败');
         return;
       }
+      setFormulaRules(rules || {});
       setZfbStatData(res.data);
 
       // —— 余额对账：取「各渠道月账单」的期初（上月余额）/ 期末余额 ——
@@ -299,6 +321,24 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
       }
     });
 
+    // 数据库取数规则优先；未配置时回退上方默认逻辑
+    const candidates = buildZfbFormulaCandidates(zfbRows);
+    const collectionEval = evaluateFormulaCandidates(
+      formulaRules.currentCollection,
+      candidates,
+    );
+    const expenseEval = evaluateFormulaCandidates(formulaRules.currentExpense, candidates);
+    if (collectionEval.matched) {
+      collection = collectionEval.total;
+      collectionItems.length = 0;
+      collectionEval.items.forEach((it) => collectionItems.push({ label: it.label, value: it.value }));
+    }
+    if (expenseEval.matched) {
+      expense = expenseEval.total;
+      expenseItems.length = 0;
+      expenseEval.items.forEach((it) => expenseItems.push({ label: it.label, value: it.value }));
+    }
+
     const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
     const lastMonthBalance = safeNum(beginningBalance);
     const endBalance = safeNum(endingBalance);
@@ -325,7 +365,7 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
       withdrawItems,
       interestItems,
     };
-  }, [zfbRows, currentYearMonth, currentShopName, beginningBalance, endingBalance]);
+  }, [zfbRows, currentYearMonth, currentShopName, beginningBalance, endingBalance, formulaRules]);
 
   // 明细行是否参与当前高亮的汇总项：
   //   本期收款 = 分类=收款；本期费用 = 其余分类（排除提现 / 结息）
@@ -334,6 +374,63 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
     if (!activeContribution) return false;
     if (activeContribution === 'currentCollection') return row.category === '收款';
     return row.category !== '收款' && row.category !== '提现' && row.category !== '结息';
+  };
+
+  const formulaCellOf = (record: FinanceZfbCostStatDetailItemVo, yCoord: string) => {
+    const meta = resolveZfbRowMeta(record);
+    return {
+      xCoord: [meta.feeType, meta.category, record.category || '', record.accountCode || ''].join('/'),
+      yCoord,
+      businessDesc: record.category || '',
+    };
+  };
+
+  const defaultContributionCellOf = (
+    record: FinanceZfbCostStatDetailItemVo,
+    yCoord: string,
+    kind: 'currentCollection' | 'currentExpense' | null,
+  ) => {
+    if (!kind || (yCoord !== '收入金额（元）' && yCoord !== '支出金额（元）')) return false;
+    const cat = record.category;
+    if (kind === 'currentCollection') return cat === '收款';
+    return cat !== '收款' && cat !== '提现' && cat !== '结息';
+  };
+
+  const formulaCellPropsOf = (record: FinanceZfbCostStatDetailItemVo, yCoord: string) => {
+    const cell = formulaCellOf(record, yCoord);
+    const isDefault = defaultContributionCellOf(record, yCoord, formulaEditing.editingKind);
+    let highlighted = false;
+    if (formulaEditing.editingKind) {
+      highlighted = isDefault || formulaEditing.isCellSelectedInEditing(cell);
+    } else if (activeContribution) {
+      const rules =
+        activeContribution === 'currentCollection'
+          ? formulaRules.currentCollection
+          : formulaRules.currentExpense;
+      highlighted =
+        rules && rules.length > 0
+          ? rules.some((r) => formulaRuleMatchesCell(r, cell))
+          : rowInContribution(record);
+    }
+    const editable = !!formulaEditing.editingKind && !isDefault;
+    const editingLabel =
+      formulaEditing.editingKind === 'currentCollection'
+        ? '本期收款'
+        : formulaEditing.editingKind === 'currentExpense'
+          ? '本期费用'
+          : '';
+    return {
+      className:
+        [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
+          .filter(Boolean)
+          .join(' ') || undefined,
+      onClick: editable ? () => formulaEditing.toggleCell(cell) : undefined,
+      title: formulaEditing.editingKind
+        ? isDefault
+          ? `已按默认规则计入${editingLabel}`
+          : `点击选择/取消该金额格（计入${editingLabel}）`
+        : undefined,
+    };
   };
 
   useEffect(() => {
@@ -440,8 +537,7 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
       width: 130,
       fixed: 'right' as const,
       align: 'right' as const,
-      onCell: (record: FinanceZfbCostStatDetailItemVo) =>
-        rowInContribution(record) ? { className: CONTRIBUTION_CELL_CLASS } : {},
+      onCell: (record: FinanceZfbCostStatDetailItemVo) => formulaCellPropsOf(record, '收入金额（元）'),
       render: (value: number) => (
         <span style={{ fontSize: 12 }}>{value?.toFixed(2) ?? '0.00'}</span>
       ),
@@ -453,8 +549,7 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
       width: 130,
       fixed: 'right' as const,
       align: 'right' as const,
-      onCell: (record: FinanceZfbCostStatDetailItemVo) =>
-        rowInContribution(record) ? { className: CONTRIBUTION_CELL_CLASS } : {},
+      onCell: (record: FinanceZfbCostStatDetailItemVo) => formulaCellPropsOf(record, '支出金额（元）'),
       render: (value: number) => (
         <span style={{ fontSize: 12 }}>{value?.toFixed(2) ?? '0.00'}</span>
       ),
@@ -921,7 +1016,17 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
             loading={promotionLoading}
           />
 
-          <div className="stat-section-title">账单明细汇总</div>
+          <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
+            <span>账单明细汇总</span>
+            <FormulaEditToolbar
+              editingKind={formulaEditing.editingKind}
+              saving={formulaEditing.saving}
+              disabled={statLoading || !zfbDetailRows.length}
+              onBegin={formulaEditing.beginEdit}
+              onCancel={formulaEditing.cancelEdit}
+              onSave={formulaEditing.save}
+            />
+          </div>
           <Table
             className="stat-table-compact"
             columns={detailColumns}

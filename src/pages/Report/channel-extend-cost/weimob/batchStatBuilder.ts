@@ -1,5 +1,10 @@
 import { resolveCustomFeeClassification } from '../common/customFeeMapping';
 import type { FinanceLedgerSummaryRowVo } from '@/services/channelExtendCostApi';
+import {
+  evaluateFormulaCandidates,
+  type ChannelFormulaRules,
+  type FormulaCellCandidate,
+} from '../common/formulaCells';
 import { WX_WM_DEFAULT_MAPPING } from '../common/wxWmCategoryConfig';
 
 /**
@@ -65,6 +70,17 @@ export interface WmBatchStatResult {
   catSpan: Record<number, number>;
 }
 
+/** 微盟金额格候选：x = 费用分类/分类/业务类型/收支类型，y = 金额（元） */
+export function buildWmFormulaCandidates(rows: WmDetailRow[]): FormulaCellCandidate[] {
+  return rows.map((row) => ({
+    xCoord: [row.expenseCategory, row.category, row.businessType, row.accountType].join('/'),
+    yCoord: '金额（元）',
+    value: row.amount,
+    businessDesc: row.businessDesc,
+    label: `${row.businessType || '-'}（${row.accountType || '-'}）`,
+  }));
+}
+
 /**
  * 组装微信批量导出所需的全部统计结果。
  *
@@ -83,6 +99,7 @@ export function buildWmStat(args: {
   endingBalance: number | null;
   yearMonth: string;
   shopName: string;
+  formulaRules?: ChannelFormulaRules;
 }): WmBatchStatResult {
   const { wmStatData, beginningBalance, endingBalance, yearMonth, shopName } = args;
 
@@ -188,6 +205,21 @@ export function buildWmStat(args: {
       i = j;
     }
     start = end;
+  }
+
+  // 数据库取数规则优先；未配置时回退历史默认逻辑
+  const candidates = buildWmFormulaCandidates(rows);
+  const collectionEval = evaluateFormulaCandidates(args.formulaRules?.currentCollection, candidates);
+  const expenseEval = evaluateFormulaCandidates(args.formulaRules?.currentExpense, candidates);
+  if (collectionEval.matched) {
+    collectionSum = collectionEval.total;
+    collectionItems.length = 0;
+    collectionEval.items.forEach((it) => collectionItems.push({ label: it.label, value: it.value }));
+  }
+  if (expenseEval.matched) {
+    feeExpenseSum = expenseEval.total;
+    expenseItems.length = 0;
+    expenseEval.items.forEach((it) => expenseItems.push({ label: it.label, value: it.value }));
   }
 
   const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);

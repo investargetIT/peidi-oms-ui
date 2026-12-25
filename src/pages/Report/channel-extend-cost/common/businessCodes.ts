@@ -52,7 +52,7 @@ export const summaryGroups: { name: string; codes: string[] }[] = [
 export const feeCategories: { name: string; codes: string[] }[] = [
   { name: '运费险', codes: ['0050002'] },
   { name: '技术服务费', codes: ['0030001', '0030002', '0030003', '0030023'] },
-  { name: '赔付', codes: ['0040004', '0040005', '0040006'] },
+  { name: '赔付', codes: ['0040004', '0040005', '0040006', '0040007'] },
   { name: '多多进宝', codes: ['0060001'] },
   { name: '好评有礼', codes: ['0070004'] },
   { name: '全站推广费', codes: ['PDD_PROMOTION'] },

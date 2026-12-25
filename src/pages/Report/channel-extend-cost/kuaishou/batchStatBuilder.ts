@@ -1,5 +1,10 @@
 import type { FinanceKuaishouCostStatItemVo } from '@/services/channelExtendCostApi';
 import { resolveCustomFeeClassification } from '../common/customFeeMapping';
+import {
+  evaluateFormulaCandidates,
+  type ChannelFormulaRules,
+  type FormulaCellCandidate,
+} from '../common/formulaCells';
 
 /**
  * 快手 - 批量导出统计计算
@@ -44,6 +49,33 @@ export const KUAISHOU_ROW_DEFS: KuaishouRowDef[] = [
 
 /** 净收入行的减项 name */
 const NET_REFUND_NAME = '订单退款';
+
+/** 快手金额格候选：x = 分类/管报名称/业务描述，y = 收入 / 支出 */
+export function buildKuaishouFormulaCandidates(
+  rows: KuaishouDetailRow[],
+): FormulaCellCandidate[] {
+  return rows.flatMap((row) => {
+    const xCoord = [row.category, row.name, row.businessDesc || ''].join('/');
+    return [
+      {
+        xCoord,
+        yCoord: '收入',
+        value: row.income,
+        businessDesc: row.businessDesc,
+        label: `${row.name || '-'}（收入列）`,
+        group: 'income',
+      },
+      {
+        xCoord,
+        yCoord: '支出',
+        value: row.expense,
+        businessDesc: row.businessDesc,
+        label: `${row.name || '-'}（支出列）`,
+        group: 'expense',
+      },
+    ];
+  });
+}
 
 export interface KuaishouBalanceSummary {
   billMonth: string;
@@ -103,6 +135,7 @@ export function buildKuaishouStat(args: {
   endingBalance: number | null;
   yearMonth: string;
   shopName: string;
+  formulaRules?: ChannelFormulaRules;
 }): KuaishouBatchStatResult {
   const { kuaishouStatData, beginningBalance, endingBalance, yearMonth, shopName } = args;
 
@@ -165,18 +198,28 @@ export function buildKuaishouStat(args: {
     });
   });
 
-  // —— 汇总：本期收款 / 费用 取明细表行列合计（保证与展示完全一致）——
-  let income = 0; // 本期收款 / 收入列之和（正数）
-  let expense = 0; // 本期费用 / 支出列之和（保留负号）
-  // 逐项拆解（说明面板展示用，不影响计算）
-  const incomeItems: { label: string; value: number }[] = [];
-  const expenseItems: { label: string; value: number }[] = [];
+  // —— 汇总：数据库取数规则优先；未配置时回退明细表行列合计 ——
+  let income = 0;
+  let expense = 0;
+  let incomeItems: { label: string; value: number }[] = [];
+  let expenseItems: { label: string; value: number }[] = [];
   rows.forEach((r) => {
     income += r.income;
     expense += r.expense;
     incomeItems.push({ label: r.name, value: r.income });
     expenseItems.push({ label: r.name, value: r.expense });
   });
+  const candidates = buildKuaishouFormulaCandidates(rows);
+  const collectionEval = evaluateFormulaCandidates(args.formulaRules?.currentCollection, candidates);
+  const expenseEval = evaluateFormulaCandidates(args.formulaRules?.currentExpense, candidates);
+  if (collectionEval.matched) {
+    income = collectionEval.total;
+    incomeItems = collectionEval.items.map((it) => ({ label: it.label, value: it.value }));
+  }
+  if (expenseEval.matched) {
+    expense = expenseEval.total;
+    expenseItems = expenseEval.items.map((it) => ({ label: it.label, value: it.value }));
+  }
 
   const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
   const lastMonthBalance = safeNum(beginningBalance);

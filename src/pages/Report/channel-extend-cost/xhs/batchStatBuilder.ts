@@ -1,5 +1,10 @@
 import { resolveCustomFeeClassification } from '../common/customFeeMapping';
 import type { FinanceXhsCostStatItemVo } from '@/services/channelExtendCostApi';
+import {
+  evaluateFormulaCandidates,
+  type ChannelFormulaRules,
+  type FormulaCellCandidate,
+} from '../common/formulaCells';
 
 /**
  * 小红书 - 批量导出统计计算
@@ -49,78 +54,12 @@ export interface XhsBatchStatResult {
   catFirstIndex: Record<string, number>;
 }
 
-/**
- * 组装小红书批量导出所需的全部统计结果。
- *
- * 余额对账口径：
- *   本期收款 = 收入列之和（type 为「收入」的各项之和，value 为正）
- *   本期费用 = 支出列之和（type 为「支出」的各项之和，保留负号）
- *   提现     = 「提现」项原值（保留正负号），不并入本期收款 / 本期费用
- *   结息     = 默认 0
- *   计算余额 = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息
- *   校验     = 计算余额 - 期末余额
- */
-export function buildXhsStat(args: {
-  xhsStatData: FinanceXhsCostStatItemVo[];
-  beginningBalance: number | null;
-  endingBalance: number | null;
-  yearMonth: string;
-  shopName: string;
-}): XhsBatchStatResult {
-  const { xhsStatData, beginningBalance, endingBalance, yearMonth, shopName } = args;
-
-  // —— 汇总 ——
-  let incomeAll = 0; // 明细表收入列之和（含提现，供合计行使用）
-  let expenseAll = 0; // 明细表支出列之和（含提现，保留负号）
-  let withdraw = 0; // 提现：取「提现」项原值（保留正负号）
-  xhsStatData.forEach((it) => {
-    const v = typeof it.value === 'number' ? it.value : 0;
-    if (it.name === '提现') {
-      withdraw = v;
-    }
-    if (it.type === '收入') {
-      incomeAll += v;
-    } else {
-      expenseAll += v;
-    }
-  });
-  // 余额对账的本期收款 / 本期费用不含提现（提现单独一列），避免重复计算
-  const withdrawInIncome = xhsStatData.find((it) => it.name === '提现' && it.type === '收入');
-  const withdrawInExpense = xhsStatData.find((it) => it.name === '提现' && it.type !== '收入');
-  const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
-  const lastMonthBalance = safeNum(beginningBalance);
-  const endBalance = safeNum(endingBalance);
-  const currentCollection = incomeAll - (withdrawInIncome ? withdraw : 0);
-  const currentExpense = expenseAll - (withdrawInExpense ? withdraw : 0);
-  const interest = 0; // 结息固定 0
-  const calculatedBalance =
-    lastMonthBalance + currentCollection + currentExpense + withdraw + interest;
-  const checkDiff = calculatedBalance - endBalance;
-
-  const summary = {
-    billMonth: yearMonth,
-    accountName: shopName,
-    platform: '小红书',
-    endBalance,
-    lastMonthBalance,
-    currentCollection,
-    currentExpense,
-    withdraw,
-    interest,
-    calculatedBalance,
-    checkDiff,
-    // 明细表合计行使用的收入 / 支出 / 总金额（含提现，与明细行一致）
-    income: incomeAll,
-    expense: expenseAll,
-    total: incomeAll + expenseAll,
-  };
-
-  // —— 明细行：把接口返回项映射为「分类 / 管报名称 / 收入 / 支出」 ——
+/** 把接口返回项映射为明细行（分类 / 管报名称 / 收入 / 支出），弹窗与导出口径一致 */
+export function buildXhsRows(xhsStatData: FinanceXhsCostStatItemVo[]): XhsDetailRow[] {
   const byCat: Record<string, XhsDetailRow[]> = {};
-  xhsStatData.forEach((it) => {
+  (xhsStatData || []).forEach((it) => {
     const rawCat = getXhsCategory(it.name);
     const v = typeof it.value === 'number' ? it.value : 0;
-    // 展示名：计佣基数 →「其他（净收入）」，其余沿用接口返回 name
     const rawName = it.name === '计佣基数' ? '其他（净收入）' : it.name || '-';
     const custom = resolveCustomFeeClassification('小红书', rawCat, rawName, it.name);
     const cat = custom ? custom.firstLevel : rawCat;
@@ -142,7 +81,106 @@ export function buildXhsStat(args: {
   orderedCats.forEach((cat) => {
     (byCat[cat] || []).forEach((r) => rows.push(r));
   });
-  // 分类列合并计数 / 首行下标
+  return rows;
+}
+
+/** 小红书金额格候选：x = 分类/管报名称/业务描述，y = 收入 / 支出 */
+export function buildXhsFormulaCandidates(rows: XhsDetailRow[]): FormulaCellCandidate[] {
+  return rows.flatMap((row) => {
+    const xCoord = [row.category, row.name, row.businessDesc || ''].join('/');
+    return [
+      {
+        xCoord,
+        yCoord: '收入',
+        value: row.income,
+        businessDesc: row.businessDesc,
+        label: `${row.name || '-'}（收入列）`,
+        group: 'income',
+      },
+      {
+        xCoord,
+        yCoord: '支出',
+        value: row.expense,
+        businessDesc: row.businessDesc,
+        label: `${row.name || '-'}（支出列）`,
+        group: 'expense',
+      },
+    ];
+  });
+}
+
+/**
+ * 组装小红书批量导出所需的全部统计结果。
+ *
+ * 余额对账口径：
+ *   本期收款 = 收入列之和（type 为「收入」的各项之和，value 为正）
+ *   本期费用 = 支出列之和（type 为「支出」的各项之和，保留负号）
+ *   提现     = 「提现」项原值（保留正负号），不并入本期收款 / 本期费用
+ *   结息     = 默认 0
+ *   计算余额 = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息
+ *   校验     = 计算余额 - 期末余额
+ */
+export function buildXhsStat(args: {
+  xhsStatData: FinanceXhsCostStatItemVo[];
+  beginningBalance: number | null;
+  endingBalance: number | null;
+  yearMonth: string;
+  shopName: string;
+  formulaRules?: ChannelFormulaRules;
+}): XhsBatchStatResult {
+  const { xhsStatData, beginningBalance, endingBalance, yearMonth, shopName } = args;
+  const rows = buildXhsRows(xhsStatData);
+
+  // —— 汇总 ——
+  let incomeAll = 0;
+  let expenseAll = 0;
+  let withdraw = 0;
+  (xhsStatData || []).forEach((it) => {
+    const v = typeof it.value === 'number' ? it.value : 0;
+    if (it.name === '提现') withdraw = v;
+    if (it.type === '收入') incomeAll += v;
+    else expenseAll += v;
+  });
+  const withdrawInIncome = (xhsStatData || []).find((it) => it.name === '提现' && it.type === '收入');
+  const withdrawInExpense = (xhsStatData || []).find(
+    (it) => it.name === '提现' && it.type !== '收入',
+  );
+  const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
+  const lastMonthBalance = safeNum(beginningBalance);
+  const endBalance = safeNum(endingBalance);
+  let currentCollection = incomeAll - (withdrawInIncome ? withdraw : 0);
+  let currentExpense = expenseAll - (withdrawInExpense ? withdraw : 0);
+
+  // 数据库取数规则优先；未配置时回退历史默认逻辑
+  const candidates = buildXhsFormulaCandidates(rows);
+  const collectionEval = evaluateFormulaCandidates(args.formulaRules?.currentCollection, candidates);
+  const expenseEval = evaluateFormulaCandidates(args.formulaRules?.currentExpense, candidates);
+  if (collectionEval.matched) currentCollection = collectionEval.total;
+  if (expenseEval.matched) currentExpense = expenseEval.total;
+
+  const interest = 0;
+  const calculatedBalance =
+    lastMonthBalance + currentCollection + currentExpense + withdraw + interest;
+  const checkDiff = calculatedBalance - endBalance;
+
+  const summary = {
+    billMonth: yearMonth,
+    accountName: shopName,
+    platform: '小红书',
+    endBalance,
+    lastMonthBalance,
+    currentCollection,
+    currentExpense,
+    withdraw,
+    interest,
+    calculatedBalance,
+    checkDiff,
+    income: incomeAll,
+    expense: expenseAll,
+    total: incomeAll + expenseAll,
+  };
+
+  // 分类合并单元格用：分类 -> 行数 / 首行下标
   const catCount: Record<string, number> = {};
   const catFirstIndex: Record<string, number> = {};
   rows.forEach((r, i) => {

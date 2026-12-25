@@ -1,5 +1,10 @@
 import dayjs from 'dayjs';
 import { resolveCustomFeeClassification } from '../common/customFeeMapping';
+import {
+  evaluateFormulaCandidates,
+  type ChannelFormulaRules,
+  type FormulaCellCandidate,
+} from '../common/formulaCells';
 import type {
   FinanceJd1CalculateStatVo,
   FinanceJd2ExpenseStatVo,
@@ -70,6 +75,7 @@ export interface BuildJdStatArgs {
   shopId?: number | null;
   yearMonth: string;
   shopName: string;
+  formulaRules?: ChannelFormulaRules;
 }
 
 // 扣减项（本月入账做减法用）
@@ -247,6 +253,35 @@ export function getMonthRange(yearMonth: string): { startDate: string; endDate: 
 }
 
 /**
+ * 京东金额格候选：
+ *   账单收支计算列表总计行：x = 账单收支计算列表/总计行，y = 业务描述列名
+ *   京东钱包支出分类统计：x = 京东钱包支出分类统计，y = 分类列名（规则 y 前加 - 表示扣减）
+ */
+export function buildJdFormulaCandidates(args: {
+  jd1SummaryRow: Record<string, number>;
+  jd2Row: Record<string, number>;
+}): FormulaCellCandidate[] {
+  const { jd1SummaryRow, jd2Row } = args;
+  const jd1Candidates: FormulaCellCandidate[] = Object.keys(jd1SummaryRow)
+    .filter((desc) => desc !== 'total')
+    .map((desc) => ({
+      xCoord: '账单收支计算列表/总计行',
+      yCoord: desc,
+      value: num(jd1SummaryRow[desc]),
+      label: `${desc}（总计行）`,
+      group: 'jd1',
+    }));
+  const jd2Candidates: FormulaCellCandidate[] = Object.keys(jd2Row).map((cat) => ({
+    xCoord: '京东钱包支出分类统计',
+    yCoord: cat,
+    value: num(jd2Row[cat]),
+    label: `${cat}（钱包支出，扣减）`,
+    group: 'jd2',
+  }));
+  return [...jd1Candidates, ...jd2Candidates];
+}
+
+/**
  * 把京东 jd-cost-stat 原始数据重算成三张表数据。
  */
 export function buildJdStat(args: BuildJdStatArgs): JdBatchStatResult {
@@ -329,14 +364,21 @@ export function buildJdStat(args: BuildJdStatArgs): JdBatchStatResult {
     0,
   );
   // "中转履约服务费" 已从收款中移出，改计入本期费用（见 EXPENSE_JD1_CATEGORIES）
-  const collection = collectionA - collectionDeduct;
+  let collection = collectionA - collectionDeduct;
 
   const expenseJd1Sum = EXPENSE_JD1_CATEGORIES.reduce(
     (sum, desc) => sum + num(jd1SummaryRow[desc]),
     0,
   );
   const expenseJd2Value = EXPENSE_JD2_CATEGORIES.reduce((sum, cat) => sum + num(jd2Row[cat]), 0);
-  const currentPeriodExpense = expenseJd1Sum - expenseJd2Value;
+  let currentPeriodExpense = expenseJd1Sum - expenseJd2Value;
+
+  // 数据库取数规则优先；未配置时回退历史默认逻辑
+  const candidates = buildJdFormulaCandidates({ jd1SummaryRow, jd2Row });
+  const collectionEval = evaluateFormulaCandidates(args.formulaRules?.currentCollection, candidates);
+  const expenseEval = evaluateFormulaCandidates(args.formulaRules?.currentExpense, candidates);
+  if (collectionEval.matched) collection = collectionEval.total;
+  if (expenseEval.matched) currentPeriodExpense = expenseEval.total;
 
   // 上月余额 / 期末余额：取「各渠道月账单」的期初 / 期末（取不到为 0，Excel 中展示 0.00）
   const lastMonthBalanceValue = num(billBeginningBalance);

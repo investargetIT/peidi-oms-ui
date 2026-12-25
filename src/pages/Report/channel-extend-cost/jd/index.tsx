@@ -11,6 +11,14 @@ import ChannelExtendCostApi, {
   type FinanceJd2ExpenseStatVo,
 } from '@/services/channelExtendCostApi';
 import { displayShopName } from '../common/shopNameMap';
+import {
+  evaluateFormulaCandidates,
+  formulaRuleMatchesCell,
+  loadChannelFormulaRules,
+  type ChannelFormulaRules,
+} from '../common/formulaCells';
+import { useFormulaCellEditing } from '../common/useFormulaCellEditing';
+import FormulaEditToolbar from '../shared/FormulaEditToolbar';
 import ChannelExtendCostBase from '../shared/ChannelExtendCostBase';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import PromotionFeeBlock from '../shared/PromotionFeeBlock';
@@ -30,6 +38,7 @@ import {
 } from '../shared/LogicInfoModal';
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
 import JdBatchExportButton from './BatchExportButton';
+import { buildJdFormulaCandidates } from './batchStatBuilder';
 import {
   JD1_CATEGORY_MAPPING,
   SORTED_JD1_CATEGORY_MAPPING,
@@ -113,6 +122,15 @@ const JdExtendCostPanel: React.FC = () => {
   const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
   const toggleContribution = (kind: ContributionKind) =>
     setActiveContribution((prev) => (prev === kind ? null : kind));
+  // 数据库维护的「收款 / 本期费用」取数规则
+  const [formulaRules, setFormulaRules] = useState<ChannelFormulaRules>({});
+  const formulaEditing = useFormulaCellEditing({
+    channel: '京东',
+    rules: formulaRules,
+    onSaved: (kind, saved) =>
+      setFormulaRules((prev) => ({ ...prev, [kind]: saved })),
+  });
+  const [jd1CollapseKey, setJd1CollapseKey] = useState<string[]>([]);
   const [currentShopName, setCurrentShopName] = useState<string>('');
   const [currentShopId, setCurrentShopId] = useState<number | null>(null);
   const [currentYearMonth, setCurrentYearMonth] = useState<string>('');
@@ -143,17 +161,20 @@ const JdExtendCostPanel: React.FC = () => {
     setModalLoading(true);
     const { startDate, endDate } = getMonthRange(yearMonth);
     try {
-      const res = await ChannelExtendCostApi.getJdCostStat({
-        shopId,
-        startDate,
-        endDate,
-      });
+      const [res, rules] = await Promise.all([
+        ChannelExtendCostApi.getJdCostStat({
+          shopId,
+          startDate,
+          endDate,
+        }),
+        loadChannelFormulaRules('京东'),
+      ]);
       if (res.code === 200) {
         const data: FinanceJdCostStatVo = res.data || ({} as FinanceJdCostStatVo);
         setJd2Data(data.jd2ExpenseStat || []);
         setJd1Data(data.jd1CalculateStat || []);
         setLastMonthJd1CalculateStat(data.lastMonthJd1CalculateStat || []);
-
+        setFormulaRules(rules || {});
         // 余额对账改取「各渠道月账单」：期初 = 上月余额，期末 = 本月期末余额
         const balances = await fetchBillBalances({ yearMonth, channel: '京东', shopId });
         setBillBeginningBalance(balances.beginningBalance);
@@ -198,16 +219,36 @@ const JdExtendCostPanel: React.FC = () => {
     setBillBeginningBalance(null);
     setBillEndingBalance(null);
     setActiveContribution(null);
+    setFormulaRules({});
+    formulaEditing.cancelEdit();
+    setJd1CollapseKey([]);
     resetPromotionFee();
     setModalVisible(true);
     fetchJdStat(params.shopId, params.yearMonth);
     return true; // 已处理，Base 不再弹默认统计弹窗
   };
 
+  const handleBeginJdEdit = (kind: 'currentCollection' | 'currentExpense') => {
+    formulaEditing.beginEdit(kind);
+    setJd1CollapseKey(['jd1']);
+  };
+
+  const handleCancelJdEdit = () => {
+    formulaEditing.cancelEdit();
+    setJd1CollapseKey([]);
+  };
+
+  const handleSaveJdEdit = async () => {
+    await formulaEditing.save();
+    setJd1CollapseKey([]);
+  };
+
   const handleCloseModal = () => {
     setModalVisible(false);
     setLogicVisible(false);
     setActiveContribution(null);
+    formulaEditing.cancelEdit();
+    setJd1CollapseKey([]);
     setCurrentShopId(null);
     setJd1Data([]);
     setJd2Data([]);
@@ -472,6 +513,110 @@ const JdExtendCostPanel: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jd1SummaryRow, jd1BusinessDescList, pivotedJd2Data, currentShopId, customMappingVersion]);
 
+  const jd1SummaryCellOf = (desc: string) => ({
+    xCoord: '账单收支计算列表/总计行',
+    yCoord: desc,
+  });
+
+  const jd1SummaryDefaultCellOf = (
+    desc: string,
+    kind: 'currentCollection' | 'currentExpense' | null,
+  ) => {
+    if (!kind) return false;
+    return kind === 'currentCollection'
+      ? COLLECTION_A_CATEGORIES.includes(desc)
+      : EXPENSE_JD1_CATEGORIES.includes(desc);
+  };
+
+  const jd1SummaryCellPropsOf = (desc: string) => {
+    const cell = jd1SummaryCellOf(desc);
+    const isDefault = jd1SummaryDefaultCellOf(desc, formulaEditing.editingKind);
+    let highlighted = false;
+    if (formulaEditing.editingKind) {
+      highlighted = isDefault || formulaEditing.isCellSelectedInEditing(cell);
+    }
+    const editable = !!formulaEditing.editingKind && !isDefault;
+    const editingLabel =
+      formulaEditing.editingKind === 'currentCollection'
+        ? '本期收款'
+        : formulaEditing.editingKind === 'currentExpense'
+          ? '本期费用'
+          : '';
+    return {
+      className:
+        [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
+          .filter(Boolean)
+          .join(' ') || undefined,
+      onClick: editable ? () => formulaEditing.toggleCell(cell) : undefined,
+      title: formulaEditing.editingKind
+        ? isDefault
+          ? `已按默认规则计入${editingLabel}`
+          : `点击选择/取消该金额格（计入${editingLabel}）`
+        : undefined,
+    };
+  };
+
+  const jd2FormulaCellOf = (cat: string) => ({
+    xCoord: '京东钱包支出分类统计',
+    yCoord: cat,
+  });
+
+  const jd2DefaultCellOf = (
+    cat: string,
+    kind: 'currentCollection' | 'currentExpense' | null,
+  ) => {
+    if (!kind) return false;
+    return kind === 'currentCollection'
+      ? COLLECTION_DEDUCT_CATEGORIES.includes(cat)
+      : EXPENSE_JD2_CATEGORIES.includes(cat);
+  };
+
+  const jd2CellPropsOf = (cat: string) => {
+    const cell = jd2FormulaCellOf(cat);
+    const isDefault = jd2DefaultCellOf(cat, formulaEditing.editingKind);
+    let highlighted = false;
+    if (formulaEditing.editingKind) {
+      highlighted = isDefault || formulaEditing.isCellSelectedInEditing(cell);
+    } else if (activeContribution === 'currentCollection') {
+      const rules = formulaRules.currentCollection;
+      highlighted =
+        rules && rules.length > 0
+          ? rules.some((r) => formulaRuleMatchesCell(r, cell))
+          : COLLECTION_DEDUCT_CATEGORIES.includes(cat);
+    } else if (activeContribution === 'currentExpense') {
+      // 保持同一笔金额只高亮一处：费用分类统计已有同额行时，钱包表不再重复高亮
+      const categoryRow = jd1CategoryTable.rows.find(
+        (row) => jdCategorySourceOf(row, currentShopId) === 'jd2' && row.desc === cat,
+      );
+      if (!categoryRow) {
+        const rules = formulaRules.currentExpense;
+        highlighted =
+          rules && rules.length > 0
+            ? rules.some((r) => formulaRuleMatchesCell(r, cell))
+            : EXPENSE_JD2_CATEGORIES.includes(cat);
+      }
+    }
+    const editable = !!formulaEditing.editingKind && !isDefault;
+    const editingLabel =
+      formulaEditing.editingKind === 'currentCollection'
+        ? '本期收款'
+        : formulaEditing.editingKind === 'currentExpense'
+          ? '本期费用'
+          : '';
+    return {
+      className:
+        [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
+          .filter(Boolean)
+          .join(' ') || undefined,
+      onClick: editable ? () => formulaEditing.toggleCell(cell) : undefined,
+      title: formulaEditing.editingKind
+        ? isDefault
+          ? `已按默认规则计入${editingLabel}`
+          : `点击选择/取消该金额格（计入${editingLabel}）`
+        : undefined,
+    };
+  };
+
   // 京东钱包支出分类统计列：每个 remarkCategory 一列
   const jd2Columns = useMemo(
     () =>
@@ -481,25 +626,18 @@ const JdExtendCostPanel: React.FC = () => {
         key: cat,
         width: 130,
         align: 'left' as const,
-        onCell: () => {
-          if (!activeContribution) return {};
-          if (activeContribution === 'currentExpense') {
-            if (!EXPENSE_JD2_CATEGORIES.includes(cat)) return {};
-            // 同一金额在「费用分类统计」表已有同额行（如 京东联盟 / 店铺64的运营服务费）时，
-            // 由费用分类统计表高亮，钱包表不再重复高亮，避免同一笔金额出现两个黄格。
-            // 即使金额为 0 也参与高亮，并保持同一处只高亮一格。
-            const categoryRow = jd1CategoryTable.rows.find(
-              (row) => jdCategorySourceOf(row, currentShopId) === 'jd2' && row.desc === cat,
-            );
-            return categoryRow ? {} : { className: CONTRIBUTION_CELL_CLASS };
-          }
-          return COLLECTION_DEDUCT_CATEGORIES.includes(cat)
-            ? { className: CONTRIBUTION_CELL_CLASS }
-            : {};
-        },
+        onCell: () => jd2CellPropsOf(cat),
         render: renderAmount,
       })),
-    [jd2CategoryList, activeContribution, jd2Row, jd1CategoryTable, currentShopId],
+    [
+      jd2CategoryList,
+      activeContribution,
+      jd2Row,
+      jd1CategoryTable,
+      currentShopId,
+      formulaRules,
+      formulaEditing,
+    ],
   );
 
   const jdBalanceSummary = useMemo(() => {
@@ -523,7 +661,7 @@ const JdExtendCostPanel: React.FC = () => {
       0,
     );
     // "中转履约服务费" 已从收款中移出，改计入本期费用（见 EXPENSE_JD1_CATEGORIES）
-    const collection = collectionA - collectionDeduct;
+    let collection = collectionA - collectionDeduct;
 
     // 本期费用 = jd1 总计行各费用列（EXPENSE_JD1_CATEGORIES）之和 − jd2 京东联盟/运营服务费
     const expenseJd1Sum = EXPENSE_JD1_CATEGORIES.reduce(
@@ -534,7 +672,7 @@ const JdExtendCostPanel: React.FC = () => {
       (sum, cat) => sum + (typeof jd2Row[cat] === 'number' ? jd2Row[cat] : 0),
       0,
     );
-    const currentPeriodExpense = expenseJd1Sum - expenseJd2Value;
+    let currentPeriodExpense = expenseJd1Sum - expenseJd2Value;
 
     // 逐项拆解（说明面板展示用，不影响计算；即使金额为 0 也展示）
     const collectionBaseItems = COLLECTION_A_CATEGORIES.filter(
@@ -549,6 +687,32 @@ const JdExtendCostPanel: React.FC = () => {
     const expenseJd2Items = EXPENSE_JD2_CATEGORIES.filter(
       (cat) => typeof jd2Row[cat] === 'number',
     ).map((cat) => ({ label: `${cat}（钱包支出，扣减）`, value: -(jd2Row[cat] as number) }));
+
+    // 数据库取数规则优先；未配置时回退历史默认逻辑
+    const candidates = buildJdFormulaCandidates({ jd1SummaryRow, jd2Row: jd2Row || {} });
+    const collectionEval = evaluateFormulaCandidates(
+      formulaRules.currentCollection,
+      candidates,
+    );
+    const expenseEval = evaluateFormulaCandidates(formulaRules.currentExpense, candidates);
+    if (collectionEval.matched) {
+      collection = collectionEval.total;
+      collectionBaseItems.length = 0;
+      collectionDeductItems.length = 0;
+      collectionEval.items.forEach((it) => {
+        const target = it.group === 'jd2' ? collectionDeductItems : collectionBaseItems;
+        target.push({ label: it.label, value: it.value });
+      });
+    }
+    if (expenseEval.matched) {
+      currentPeriodExpense = expenseEval.total;
+      expenseJd1Items.length = 0;
+      expenseJd2Items.length = 0;
+      expenseEval.items.forEach((it) => {
+        const target = it.group === 'jd2' ? expenseJd2Items : expenseJd1Items;
+        target.push({ label: it.label, value: it.value });
+      });
+    }
 
     // 上月余额 = 各渠道月账单的期初余额（beginningBalance）
     // 期末余额 = 各渠道月账单的期末余额（endingBalance）
@@ -590,6 +754,7 @@ const JdExtendCostPanel: React.FC = () => {
     billEndingBalance,
     currentYearMonth,
     currentShopName,
+    formulaRules,
   ]);
 
   // 校验列渲染：参考拼多多，|值| < 0.001 绿色 0.00，否则红色实际值
@@ -1131,18 +1296,28 @@ const JdExtendCostPanel: React.FC = () => {
           />
 
           {/* 费用分类统计：取账单收支计算列表「总计行」每列合计，按 分类/管报名称 归类（样式参考拼多多费用统计） */}
-          <div className="stat-section-title">
-            费用分类统计
-            <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
-              （金额 = 京东账单收支计算列表「总计行」各业务列的合计；推广费-京东联盟
-              取自京东钱包支出分类统计
-              {isJdOperationFeeFromJd2(currentShopId) && (
-                <strong style={{ color: '#cf1322' }}>
-                  ；本店「运营服务费」也取自京东钱包支出分类统计
-                </strong>
-              )}
-              ）
+          <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
+            <span>
+              费用分类统计
+              <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
+                （编辑时点击下方展开的「京东账单收支计算列表」总计行或「京东钱包支出分类统计」金额格；金额 = 京东账单收支计算列表「总计行」各业务列的合计；推广费-京东联盟
+                取自京东钱包支出分类统计
+                {isJdOperationFeeFromJd2(currentShopId) && (
+                  <strong style={{ color: '#cf1322' }}>
+                    ；本店「运营服务费」也取自京东钱包支出分类统计
+                  </strong>
+                )}
+                ）
+              </span>
             </span>
+            <FormulaEditToolbar
+              editingKind={formulaEditing.editingKind}
+              saving={formulaEditing.saving}
+              disabled={modalLoading || (!pivotedJd2Data.length && !jd1BusinessDescList.length)}
+              onBegin={handleBeginJdEdit}
+              onCancel={handleCancelJdEdit}
+              onSave={handleSaveJdEdit}
+            />
           </div>
           <Table
             columns={[
@@ -1211,7 +1386,12 @@ const JdExtendCostPanel: React.FC = () => {
           />
 
           {/* 京东账单收支计算列表：默认收起，点击展开查看明细 */}
-          <Collapse defaultActiveKey={[]}>
+          <Collapse
+            activeKey={jd1CollapseKey}
+            onChange={(keys) =>
+              setJd1CollapseKey(Array.isArray(keys) ? keys : [keys])
+            }
+          >
             <Collapse.Panel
               key="jd1"
               header={
@@ -1253,13 +1433,25 @@ const JdExtendCostPanel: React.FC = () => {
                             <span style={{ fontSize: 12, fontWeight: 'bold' }}>总计</span>
                           </Table.Summary.Cell>
                           {/* 业务描述列：每列总和 */}
-                          {jd1BusinessDescList.map((desc, idx) => (
-                            <Table.Summary.Cell key={desc} index={idx + 1} align="left">
-                              <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                                {jd1SummaryRow[desc].toFixed(2)}
-                              </span>
-                            </Table.Summary.Cell>
-                          ))}
+                          {jd1BusinessDescList.map((desc, idx) => {
+                            const cellProps = jd1SummaryCellPropsOf(desc);
+                            return (
+                              <Table.Summary.Cell
+                                key={desc}
+                                index={idx + 1}
+                                align="left"
+                                className={cellProps.className}
+                              >
+                                <span
+                                  style={{ fontSize: 12, fontWeight: 'bold', display: 'block' }}
+                                  onClick={cellProps.onClick}
+                                  title={cellProps.title}
+                                >
+                                  {jd1SummaryRow[desc].toFixed(2)}
+                                </span>
+                              </Table.Summary.Cell>
+                            );
+                          })}
                           {/* 总计列：所有行总计的总和 */}
                           <Table.Summary.Cell index={jd1BusinessDescList.length + 1} align="left">
                             <span style={{ fontSize: 12, fontWeight: 'bold' }}>

@@ -3,6 +3,11 @@ import type {
   FinanceZfbCostStatDetailItemVo,
 } from '@/services/channelExtendCostApi';
 import { resolveCustomFeeClassification } from '../common/customFeeMapping';
+import {
+  evaluateFormulaCandidates,
+  type ChannelFormulaRules,
+  type FormulaCellCandidate,
+} from '../common/formulaCells';
 
 /**
  * 天猫 - 批量导出统计计算
@@ -241,6 +246,40 @@ export function buildTmallDetailRows(
   }));
 }
 
+const tmallAccountLabel = (code?: string) => {
+  if (!code) return '';
+  const m = code.match(/\(([^)]+)\)/);
+  return m ? m[1] : code;
+};
+
+/** 天猫明细金额格候选：x = 费用分类/分类/备注/对方账号，y = 收入金额（元）/支出金额（元） */
+export function buildTmallFormulaCandidates(
+  rows: FinanceZfbCostStatDetailItemVo[],
+): FormulaCellCandidate[] {
+  return rows.flatMap((row) => {
+    const meta = resolveTmallRowMeta(row);
+    const xCoord = [meta.feeType, meta.category, row.category || '', row.accountCode || ''].join('/');
+    const account = tmallAccountLabel(row.accountCode);
+    const label = account ? `${row.category || '-'}（${account}）` : row.category || '-';
+    return [
+      {
+        xCoord,
+        yCoord: '收入金额（元）',
+        value: row.totalIncome || 0,
+        label: `${label}（收入金额（元））`,
+        group: 'income',
+      },
+      {
+        xCoord,
+        yCoord: '支出金额（元）',
+        value: row.totalExpense || 0,
+        label: `${label}（支出金额（元））`,
+        group: 'expense',
+      },
+    ];
+  });
+}
+
 /**
  * 组装天猫批量导出所需的全部统计结果。
  *
@@ -258,6 +297,7 @@ export function buildTmallStat(args: {
   endingBalance: number | null;
   yearMonth: string;
   shopName: string;
+  formulaRules?: ChannelFormulaRules;
 }): TmallBatchStatResult {
   const { statData, beginningBalance, endingBalance, yearMonth, shopName } = args;
   const rows = statData?.rows || [];
@@ -280,6 +320,13 @@ export function buildTmallStat(args: {
     else if (cat === '结息') interest += val;
     else expense += val;
   });
+
+  // 数据库取数规则优先；未配置时回退历史默认逻辑
+  const candidates = buildTmallFormulaCandidates(rows);
+  const collectionEval = evaluateFormulaCandidates(args.formulaRules?.currentCollection, candidates);
+  const expenseEval = evaluateFormulaCandidates(args.formulaRules?.currentExpense, candidates);
+  if (collectionEval.matched) collection = collectionEval.total;
+  if (expenseEval.matched) expense = expenseEval.total;
 
   const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
   const lastMonthBalance = safeNum(beginningBalance);

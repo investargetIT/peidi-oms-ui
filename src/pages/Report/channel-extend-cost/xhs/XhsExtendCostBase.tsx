@@ -10,6 +10,15 @@ import ChannelExtendCostApi, {
 } from '@/services/channelExtendCostApi';
 import { displayShopName } from '../common/shopNameMap';
 import { resolveCustomFeeClassification } from '../common/customFeeMapping';
+import {
+  evaluateFormulaCandidates,
+  formulaRuleMatchesCell,
+  loadChannelFormulaRules,
+  type ChannelFormulaRules,
+} from '../common/formulaCells';
+import { useFormulaCellEditing } from '../common/useFormulaCellEditing';
+import FormulaEditToolbar from '../shared/FormulaEditToolbar';
+import { buildXhsFormulaCandidates, buildXhsRows } from './batchStatBuilder';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import {
   ContributionAmount,
@@ -74,6 +83,14 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
   const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
   const toggleContribution = (kind: ContributionKind) =>
     setActiveContribution((prev) => (prev === kind ? null : kind));
+  // 数据库维护的「本期收款 / 本期费用」取数规则
+  const [formulaRules, setFormulaRules] = useState<ChannelFormulaRules>({});
+  const formulaEditing = useFormulaCellEditing({
+    channel,
+    rules: formulaRules,
+    onSaved: (kind, saved) =>
+      setFormulaRules((prev) => ({ ...prev, [kind]: saved })),
+  });
 
   const [searchAccountType, setSearchAccountType] = useState<string>('');
   const [searchShopId, setSearchShopId] = useState<number | undefined>(undefined);
@@ -153,6 +170,8 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
     setActiveContribution(null);
+    setFormulaRules({});
+    formulaEditing.cancelEdit();
     setStatModalVisible(true);
     setStatLoading(true);
     try {
@@ -165,12 +184,16 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
         return;
       }
 
-      // —— 明细：新接口 /xhs-cost-stat ——
-      const statRes = await ChannelExtendCostApi.getXhsCostStat({ shopId, yearMonth });
+      // —— 明细：新接口 /xhs-cost-stat + 数据库取数规则 ——
+      const [statRes, rules] = await Promise.all([
+        ChannelExtendCostApi.getXhsCostStat({ shopId, yearMonth }),
+        loadChannelFormulaRules(channel),
+      ]);
       if (statRes.code !== 200) {
         message.error(typeof statRes.data === 'string' ? statRes.data : '获取统计数据失败');
         return;
       }
+      setFormulaRules(rules || {});
       setXhsStatData(statRes.data || []);
 
       // —— 余额对账：取「各渠道月账单」的期初（上月余额）/ 期末余额 ——
@@ -228,8 +251,25 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
     const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
     const lastMonthBalance = safeNum(beginningBalance);
     const endBalance = safeNum(endingBalance);
-    const currentCollection = incomeAll - (withdrawInIncome ? withdraw : 0);
-    const currentExpense = expenseAll - (withdrawInExpense ? withdraw : 0);
+    let currentCollection = incomeAll - (withdrawInIncome ? withdraw : 0);
+    let currentExpense = expenseAll - (withdrawInExpense ? withdraw : 0);
+    // 数据库取数规则优先；未配置时回退上方默认逻辑
+    const formulaCandidates = buildXhsFormulaCandidates(buildXhsRows(xhsStatData));
+    const collectionEval = evaluateFormulaCandidates(
+      formulaRules.currentCollection,
+      formulaCandidates,
+    );
+    const expenseEval = evaluateFormulaCandidates(formulaRules.currentExpense, formulaCandidates);
+    if (collectionEval.matched) {
+      currentCollection = collectionEval.total;
+      incomeItems.length = 0;
+      collectionEval.items.forEach((it) => incomeItems.push({ label: it.label, value: it.value }));
+    }
+    if (expenseEval.matched) {
+      currentExpense = expenseEval.total;
+      expenseItems.length = 0;
+      expenseEval.items.forEach((it) => expenseItems.push({ label: it.label, value: it.value }));
+    }
     const interest = 0; // 结息固定 0
     const calculatedBalance =
       lastMonthBalance + currentCollection + currentExpense + withdraw + interest;
@@ -254,7 +294,63 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
       incomeItems,
       expenseItems,
     };
-  }, [xhsStatData, beginningBalance, endingBalance, currentYearMonth, currentShopName]);
+  }, [xhsStatData, beginningBalance, endingBalance, currentYearMonth, currentShopName, formulaRules]);
+
+  const xhsFormulaCellOf = (record: any, yCoord: '收入' | '支出') => ({
+    xCoord: [record.category, record.name, record.businessDesc || ''].join('/'),
+    yCoord,
+    businessDesc: record.businessDesc,
+  });
+
+  const xhsDefaultCellOf = (
+    record: any,
+    yCoord: '收入' | '支出',
+    kind: 'currentCollection' | 'currentExpense' | null,
+  ) => {
+    if (!kind || record.businessDesc === '提现') return false;
+    return (kind === 'currentCollection' && yCoord === '收入') ||
+      (kind === 'currentExpense' && yCoord === '支出');
+  };
+
+  const xhsCellPropsOf = (record: any, yCoord: '收入' | '支出') => {
+    const cell = xhsFormulaCellOf(record, yCoord);
+    const isDefault = xhsDefaultCellOf(record, yCoord, formulaEditing.editingKind);
+    let highlighted = false;
+    if (formulaEditing.editingKind) {
+      highlighted = isDefault || formulaEditing.isCellSelectedInEditing(cell);
+    } else if (activeContribution) {
+      const rules =
+        activeContribution === 'currentCollection'
+          ? formulaRules.currentCollection
+          : formulaRules.currentExpense;
+      const targetY = activeContribution === 'currentCollection' ? '收入' : '支出';
+      if (yCoord === targetY) {
+        highlighted =
+          rules && rules.length > 0
+            ? rules.some((r) => formulaRuleMatchesCell(r, cell))
+            : record.businessDesc !== '提现';
+      }
+    }
+    const editable = !!formulaEditing.editingKind && !isDefault;
+    const editingLabel =
+      formulaEditing.editingKind === 'currentCollection'
+        ? '本期收款'
+        : formulaEditing.editingKind === 'currentExpense'
+          ? '本期费用'
+          : '';
+    return {
+      className:
+        [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
+          .filter(Boolean)
+          .join(' ') || undefined,
+      onClick: editable ? () => formulaEditing.toggleCell(cell) : undefined,
+      title: formulaEditing.editingKind
+        ? isDefault
+          ? `已按默认规则计入${editingLabel}`
+          : `点击选择/取消该金额格（计入${editingLabel}）`
+        : undefined,
+    };
+  };
 
   // 明细表行：把接口返回项映射为「分类 / 管报名称 / 收入 / 支出」。
   //   type 为「收入」→ 放进收入列；type 为「支出」→ 放进支出列（保留负号）。
@@ -816,13 +912,23 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
             onClose={() => setActiveContribution(null)}
           />
 
-          <div className="stat-section-title">
-            小红书费用统计
-            {xhsStatData.length > 0 && (
-              <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
-                （共 {xhsStatData.length} 项，最下面一行【合计】为收入 / 支出总和）
-              </span>
-            )}
+          <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
+            <span>
+              小红书费用统计
+              {xhsStatData.length > 0 && (
+                <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
+                  （共 {xhsStatData.length} 项，最下面一行【合计】为收入 / 支出总和）
+                </span>
+              )}
+            </span>
+            <FormulaEditToolbar
+              editingKind={formulaEditing.editingKind}
+              saving={formulaEditing.saving}
+              disabled={statLoading || !xhsStatRows.rows.length}
+              onBegin={formulaEditing.beginEdit}
+              onCancel={formulaEditing.cancelEdit}
+              onSave={formulaEditing.save}
+            />
           </div>
           <Table
             columns={[
@@ -861,10 +967,7 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
                 key: 'income',
                 width: 120,
                 align: 'right' as const,
-                onCell: (record: any) =>
-                  activeContribution === 'currentCollection' && record.businessDesc !== '提现'
-                    ? { className: CONTRIBUTION_CELL_CLASS }
-                    : {},
+                onCell: (record: any) => xhsCellPropsOf(record, '收入'),
                 render: (value: number) => {
                   const v = typeof value === 'number' ? value : 0;
                   return (
@@ -886,10 +989,7 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
                 key: 'expense',
                 width: 120,
                 align: 'right' as const,
-                onCell: (record: any) =>
-                  activeContribution === 'currentExpense' && record.businessDesc !== '提现'
-                    ? { className: CONTRIBUTION_CELL_CLASS }
-                    : {},
+                onCell: (record: any) => xhsCellPropsOf(record, '支出'),
                 render: (value: number) => {
                   const v = typeof value === 'number' ? value : 0;
                   return (
