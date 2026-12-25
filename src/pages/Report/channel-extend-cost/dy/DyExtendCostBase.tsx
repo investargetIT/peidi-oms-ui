@@ -6,11 +6,18 @@ import ChannelExtendCostApi, {
   type PageRequest,
   type FinanceChannelExtendCostItemVo,
   type FinanceDyCostStatVo,
+  type FinanceFeeFormulaCell,
   type ShopVo,
 } from '@/services/channelExtendCostApi';
 import { displayShopName } from '../common/shopNameMap';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import PromotionFeeBlock from '../shared/PromotionFeeBlock';
+import {
+  ContributionAmount,
+  ContributionDetailPanel,
+  CONTRIBUTION_CELL_CLASS,
+  type ContributionKind,
+} from '../shared/ContributionHighlight';
 import { usePromotionFee } from '../shared/usePromotionFee';
 import {
   LogicInfoPanel,
@@ -20,6 +27,11 @@ import {
   LogicMappingTable,
 } from '../shared/LogicInfoModal';
 import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
+import {
+  dedupeFormulaCellRules,
+  formulaCoordKey,
+  FORMULA_TYPE_CURRENT_EXPENSE,
+} from '../common/formulaCells';
 import {
   dyBizDescOf,
   dyColumnMetaOf,
@@ -52,6 +64,96 @@ const EllipsisTooltipCell: React.FC<{ title?: string }> = ({ title }) => {
       </span>
     </Tooltip>
   );
+};
+
+/** 本期费用五个费用列 */
+const DY_EXPENSE_FEE_COLUMNS = ['平台服务费', '佣金', '服务商佣金', '招商服务费', '站外推广费'];
+
+/** 订单净收入：仅「小额打款」按行金额回填，其余取 details 里的「订单净收入」 */
+const dyOrderNetIncomeOf = (cat: FinanceDyCostStatVo) => {
+  if (cat.name === '小额打款') {
+    return typeof cat.value === 'number' ? cat.value : 0;
+  }
+  const detail = (cat.details || []).find((d) => d.name === '订单净收入');
+  return detail && typeof detail.value === 'number' ? detail.value : 0;
+};
+
+/** 该行是否属于 平台费用 / 推广费用 分类（即使金额为 0 也计入，用于高亮和取数明细） */
+const dyIsExpenseCategory = (cat: FinanceDyCostStatVo) => {
+  const name = cat.name || '';
+  if (!name) return false;
+  const category = dyBizDescOf(name).category;
+  return category === '平台费用' || category === '推广费用';
+};
+
+/** 该行是否有「订单净收入」取数（小额打款按行金额回填，其余看 details；即使值为 0 也算） */
+const dyHasOrderNetIncome = (cat: FinanceDyCostStatVo) =>
+  cat.name === '小额打款' || (cat.details || []).some((d) => d.name === '订单净收入');
+
+/** 分类为 平台费用 / 推广费用 的行，计入本期费用的金额 = 支出金额（出账）+ 收入金额（入账） */
+const dyCategoryExpenseOf = (cat: FinanceDyCostStatVo) => {
+  if (!dyIsExpenseCategory(cat)) return 0;
+  const v = typeof cat.value === 'number' ? cat.value : 0;
+  return dyIncomeOf(v) + dyOutgoOf(v);
+};
+
+/** 抖音「合计」行的 x 坐标 */
+const DY_SUMMARY_X_COORD = '合计';
+/** 抖音明细表右侧两个固定金额列的 y 坐标（与列标题一致） */
+const DY_Y_INCOME = '收入金额（入账）';
+const DY_Y_EXPENSE = '支出金额（出账）';
+
+/** 抖音明细行 x 坐标：分类/管报名称/业务描述（分类别） */
+const dyRowXCoordOf = (cat: FinanceDyCostStatVo) => {
+  const name = cat.name || '';
+  const meta = dyBizDescOf(name);
+  return `${meta.category}/${meta.mgmtName}/${name}`;
+};
+
+/** 该明细行是否存在此列（用于自定义单元格匹配） */
+const dyRowHasColumn = (cat: FinanceDyCostStatVo, yCoord: string) => {
+  if (yCoord === DY_Y_INCOME || yCoord === DY_Y_EXPENSE || yCoord === '订单净收入') {
+    return true;
+  }
+  return (cat.details || []).some((d) => d.name === yCoord);
+};
+
+/** 取明细行某个单元格的值（y 坐标可为任意动态列名） */
+const dyRowCellValueOf = (cat: FinanceDyCostStatVo, yCoord: string) => {
+  if (yCoord === '订单净收入') return dyOrderNetIncomeOf(cat);
+  const v = typeof cat.value === 'number' ? cat.value : 0;
+  if (yCoord === DY_Y_INCOME) return dyIncomeOf(v);
+  if (yCoord === DY_Y_EXPENSE) return dyOutgoOf(v);
+  const detail = (cat.details || []).find((d) => d.name === yCoord);
+  return detail && typeof detail.value === 'number' ? detail.value : 0;
+};
+
+/** 明细行里已由默认公式计入本期费用的单元格 */
+const dyIsRowDefaultExpenseCell = (cat: FinanceDyCostStatVo, yCoord: string) =>
+  dyIsExpenseCategory(cat) && (yCoord === DY_Y_INCOME || yCoord === DY_Y_EXPENSE);
+
+/** 合计行里已由默认公式计入本期费用的单元格（五个费用列） */
+const dyIsSummaryDefaultExpenseCell = (yCoord: string) =>
+  DY_EXPENSE_FEE_COLUMNS.includes(yCoord);
+
+/** 取合计行某列的值（y 坐标为任意动态列名） */
+const dySummaryCellValueOf = (summaryRow: Record<string, number>, yCoord: string) => {
+  if (yCoord === DY_Y_INCOME) {
+    return typeof summaryRow['收入金额'] === 'number' ? summaryRow['收入金额'] : 0;
+  }
+  if (yCoord === DY_Y_EXPENSE) {
+    return typeof summaryRow['支出金额'] === 'number' ? summaryRow['支出金额'] : 0;
+  }
+  return typeof summaryRow[yCoord] === 'number' ? summaryRow[yCoord] : 0;
+};
+
+const dyRuleSelectedOf = (
+  rules: FinanceFeeFormulaCell[] | undefined,
+  xCoord: string,
+  yCoord: string,
+) => {
+  const key = formulaCoordKey(xCoord, yCoord);
+  return (rules || []).some((rule) => rule && formulaCoordKey(rule.xCoord, rule.yCoord) === key);
 };
 
 export interface DyExtendCostBaseProps {
@@ -130,6 +232,15 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
   //   endingBalance = 本月期末余额；beginningBalance = 上月余额（本月期初）
   const [beginningBalance, setBeginningBalance] = useState<number | null>(null);
   const [endingBalance, setEndingBalance] = useState<number | null>(null);
+  // 当前点击高亮的汇总项（本期收款 / 本期费用）
+  const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
+  const toggleContribution = (kind: ContributionKind) =>
+    setActiveContribution((prev) => (prev === kind ? null : kind));
+  // 后端维护的「本期费用」额外取数单元格（抖音 y 坐标可为任意动态列名）
+  const [formulaCells, setFormulaCells] = useState<FinanceFeeFormulaCell[]>([]);
+  const [editingExpense, setEditingExpense] = useState(false);
+  const [editingFormulaCells, setEditingFormulaCells] = useState<FinanceFeeFormulaCell[]>([]);
+  const [savingFormula, setSavingFormula] = useState(false);
 
   // 各平台推广费（GET /cost-category-stat 中 infoName 不为 null 的行）
   const { promotionGroups, promotionLoading, loadPromotionFee, resetPromotionFee } =
@@ -220,6 +331,10 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     setEndingBalance(null);
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
+    setActiveContribution(null);
+    setFormulaCells([]);
+    setEditingExpense(false);
+    setEditingFormulaCells([]);
     setStatModalVisible(true);
     setStatLoading(true);
     resetPromotionFee();
@@ -233,13 +348,25 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
         return;
       }
 
-      // —— 明细表：新接口 /dy-cost-stat ——
-      const statRes = await ChannelExtendCostApi.getDyCostStat({ shopId, yearMonth });
+      // —— 明细表：新接口 /dy-cost-stat + 前端维护的本期费用取数单元格 ——
+      const [statRes, formulaRes] = await Promise.all([
+        ChannelExtendCostApi.getDyCostStat({ shopId, yearMonth }),
+        ChannelExtendCostApi.getFeeFormulaCells({
+          channel,
+          formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
+        }).catch((e) => {
+          console.warn('加载本期费用取数单元格配置失败（按无自定义配置处理）', e);
+          return null;
+        }),
+      ]);
       if (statRes.code !== 200) {
         message.error(typeof statRes.data === 'string' ? statRes.data : '获取统计数据失败');
         return;
       }
       setDyStatData(statRes.data || []);
+      if (formulaRes && formulaRes.code === 200 && Array.isArray(formulaRes.data)) {
+        setFormulaCells(formulaRes.data);
+      }
 
       // —— 余额对账：取「各渠道月账单」的期初（上月余额）/ 期末余额 ——
       const balances = await fetchBillBalances({
@@ -286,43 +413,108 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     return names;
   }, [dyStatData]);
 
-  // 每个分类的“纯收支”元信息（业务描述（分类别）除 小额打款 / 提现 / 评价有礼活动资金回退 外判断）：
-  //   pure = 除「收入金额（入账）/ 支出金额（出账）」外，其余明细列（含 订单净收入 及各费用列）均为 0，
-  //          （“收入金额 / 支出金额 / 动账金额”明细项已被列名集过滤，不参与判断）
-  //   orderNetIncome = 该分类在「订单净收入」列展示 / 汇总的有效值：
-  //       小额打款 → 首层 value；
-  //       纯收支分类 → 收入金额（入账）＝首层 value 为正的部分；
-  //       其余（含 提现 / 评价有礼活动资金回退）→ details 里「订单净收入」原值。
-  const dyCategoryMeta = useMemo(() => {
-    const map = new Map<string, { pure: boolean; orderNetIncome: number }>();
-    const detailValue = (cat: FinanceDyCostStatVo, name: string) => {
-      const d = (cat.details || []).find((x) => x.name === name);
-      return d && typeof d.value === 'number' ? d.value : 0;
-    };
-    dyStatData.forEach((cat) => {
-      const name = cat.name || '';
-      if (name === '小额打款') {
-        map.set(name, {
-          pure: false,
-          orderNetIncome: typeof cat.value === 'number' ? cat.value : 0,
-        });
-        return;
+  // ============ 本期费用取数逻辑编辑（y 坐标支持任意动态列名） ============
+  const beginEditExpense = () => {
+    setEditingFormulaCells(dedupeFormulaCellRules(formulaCells.map((it) => ({ ...it }))));
+    setEditingExpense(true);
+  };
+
+  const cancelEditExpense = () => {
+    setEditingExpense(false);
+    setEditingFormulaCells([]);
+  };
+
+  const toggleDyFormulaCell = (
+    xCoord: string,
+    yCoord: string,
+    businessDesc: string | undefined,
+    isDefaultExpense: boolean,
+  ) => {
+    if (!editingExpense || isDefaultExpense) return;
+    if (!xCoord || !yCoord) return;
+    const key = formulaCoordKey(xCoord, yCoord);
+    setEditingFormulaCells((prev) => {
+      if (prev.some((it) => formulaCoordKey(it.xCoord, it.yCoord) === key)) {
+        return prev.filter((it) => formulaCoordKey(it.xCoord, it.yCoord) !== key);
       }
-      // 提现 / 评价有礼活动资金回退：按「其余分类」处理，
-      // 订单净收入取 details 里「订单净收入」原值（不按纯收支规则用「收入金额（入账）」替代）
-      if (name === '提现' || name === '评价有礼活动资金回退') {
-        map.set(name, { pure: false, orderNetIncome: detailValue(cat, '订单净收入') });
-        return;
-      }
-      const pure = dyDetailColumnNames.every((col) => Math.abs(detailValue(cat, col)) < 1e-9);
-      const incomeAmount = typeof cat.value === 'number' && cat.value > 0 ? cat.value : 0;
-      map.set(name, {
-        pure,
-        orderNetIncome: pure ? incomeAmount : detailValue(cat, '订单净收入'),
-      });
+      return [
+        ...prev,
+        {
+          channel,
+          formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
+          xCoord,
+          yCoord,
+          businessDesc,
+        },
+      ];
     });
-    return map;
-  }, [dyStatData, dyDetailColumnNames]);
+  };
+
+  const saveFormulaCells = async () => {
+    setSavingFormula(true);
+    try {
+      const res = await ChannelExtendCostApi.saveFeeFormulaCells({
+        channel,
+        formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
+        items: dedupeFormulaCellRules(editingFormulaCells).map((it) => ({
+          xCoord: it.xCoord,
+          yCoord: it.yCoord,
+          businessCode: it.businessCode || undefined,
+          businessDesc: it.businessDesc || undefined,
+        })),
+      });
+      if (res && res.code === 200) {
+        setFormulaCells(Array.isArray(res.data) ? res.data : []);
+        setEditingExpense(false);
+        setEditingFormulaCells([]);
+        message.success('本期费用计算逻辑已保存');
+      } else {
+        message.error(res?.msg || '保存失败');
+      }
+    } catch (e) {
+      console.error('保存本期费用计算逻辑失败:', e);
+      message.error('保存失败，请稍后重试');
+    } finally {
+      setSavingFormula(false);
+    }
+  };
+
+  /** 明细行 / 合计行中某个金额格的样式与点击交互 */
+  const dyCellPropsOf = (args: {
+    xCoord: string;
+    yCoord: string;
+    defaultExpense?: boolean;
+    collectionHighlight?: boolean;
+    businessDesc?: string;
+    exists?: boolean;
+  }) => {
+    const { xCoord, yCoord, defaultExpense, collectionHighlight, businessDesc, exists = true } = args;
+    if (!exists) return {};
+    const selectedRules = editingExpense ? editingFormulaCells : formulaCells;
+    const selected = dyRuleSelectedOf(selectedRules, xCoord, yCoord);
+    let highlighted = false;
+    if (editingExpense || activeContribution === 'currentExpense') {
+      highlighted = !!defaultExpense || selected;
+    } else if (activeContribution === 'currentCollection') {
+      highlighted = !!collectionHighlight;
+    }
+    const editable = editingExpense && !defaultExpense;
+    const className =
+      [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
+        .filter(Boolean)
+        .join(' ') || undefined;
+    return {
+      className,
+      onClick: editable
+        ? () => toggleDyFormulaCell(xCoord, yCoord, businessDesc, false)
+        : undefined,
+      title: editingExpense
+        ? defaultExpense
+          ? '已按默认规则计入本期费用'
+          : '点击选择/取消该金额格（计入本期费用）'
+        : undefined,
+    };
+  };
 
   // 明细列配置：与「合计」行共用同一份列名，保证列顺序一致（完全按接口 details 动态生成）
   // 「收入金额（入账）」「支出金额（出账）」固定在最右侧两列：
@@ -334,16 +526,19 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
       key: detailName,
       width: 120,
       align: 'right' as const,
+      onCell: (record: FinanceDyCostStatVo) =>
+        dyCellPropsOf({
+          xCoord: dyRowXCoordOf(record),
+          yCoord: detailName,
+          defaultExpense: dyIsRowDefaultExpenseCell(record, detailName),
+          collectionHighlight:
+            detailName === '订单净收入' && dyHasOrderNetIncome(record),
+          businessDesc: record.name,
+          exists: dyRowHasColumn(record, detailName),
+        }),
       render: (_: any, record: FinanceDyCostStatVo) => {
-        // 小额打款：订单净收入取首层 value（注意非 details 里的「订单净收入」值）
-        if (detailName === '订单净收入' && record.name === '小额打款') {
-          const v = typeof record.value === 'number' ? record.value : 0;
-          return <span style={{ fontSize: 12 }}>{v.toFixed(2)}</span>;
-        }
-        // 纯收支分类（除 小额打款 / 提现，其余明细列均为 0）：订单净收入 = 收入金额（入账）
-        if (detailName === '订单净收入' && record.name && dyCategoryMeta.get(record.name)?.pure) {
-          const v = typeof record.value === 'number' && record.value > 0 ? record.value : 0;
-          return <span style={{ fontSize: 12 }}>{v.toFixed(2)}</span>;
+        if (detailName === '订单净收入') {
+          return <span style={{ fontSize: 12 }}>{dyOrderNetIncomeOf(record).toFixed(2)}</span>;
         }
         const detail = (record.details || []).find((d) => d.name === detailName);
         return (
@@ -356,31 +551,50 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     // 右端两列：收入金额 / 支出金额（固定在表格最右侧，横向滚动时保持可见）
     cols.push(
       {
-        title: '收入金额（入账）',
+        title: DY_Y_INCOME,
         dataIndex: '收入金额',
         key: '收入金额',
         width: 100,
         fixed: 'right' as const,
         align: 'right' as const,
+        onCell: (record: FinanceDyCostStatVo) =>
+          dyCellPropsOf({
+            xCoord: dyRowXCoordOf(record),
+            yCoord: DY_Y_INCOME,
+            defaultExpense: dyIsRowDefaultExpenseCell(record, DY_Y_INCOME),
+            businessDesc: record.name,
+          }),
         render: (_: any, record: FinanceDyCostStatVo) => (
           <span style={{ fontSize: 12 }}>{dyIncomeOf(record.value).toFixed(2)}</span>
         ),
       },
       {
-        title: '支出金额（出账）',
+        title: DY_Y_EXPENSE,
         dataIndex: '支出金额',
         key: '支出金额',
         width: 100,
         fixed: 'right' as const,
         align: 'right' as const,
-        // 支出金额（出账）取动账金额为负的部分（保留负号）
+        onCell: (record: FinanceDyCostStatVo) =>
+          dyCellPropsOf({
+            xCoord: dyRowXCoordOf(record),
+            yCoord: DY_Y_EXPENSE,
+            defaultExpense: dyIsRowDefaultExpenseCell(record, DY_Y_EXPENSE),
+            businessDesc: record.name,
+          }),
         render: (_: any, record: FinanceDyCostStatVo) => (
           <span style={{ fontSize: 12 }}>{dyOutgoOf(record.value).toFixed(2)}</span>
         ),
       },
     );
     return cols;
-  }, [dyDetailColumnNames, dyCategoryMeta]);
+  }, [
+    dyDetailColumnNames,
+    activeContribution,
+    formulaCells,
+    editingExpense,
+    editingFormulaCells,
+  ]);
 
   // 动态明细列按「费用分类」分组，形成 2 层表头：费用分类 → 列名。
   // 「管报名称」不再单独占一层表头：当前映射下它与列名相同（或与费用分类相同，如 订单净收入），
@@ -445,32 +659,30 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     let expenseSum = 0;
     dyStatData.forEach((cat) => {
       (cat.details || []).forEach((d) => {
-        // 「动账金额」「收入金额」「支出金额」明细项与最右侧固定列重复，不计入列合计
-        if (d.name === '动账金额' || d.name === '收入金额' || d.name === '支出金额') return;
+        // 「动账金额」「收入金额」「支出金额」「订单净收入」单独处理，不计入这里的明细列合计
+        if (
+          d.name === '动账金额' ||
+          d.name === '收入金额' ||
+          d.name === '支出金额' ||
+          d.name === '订单净收入'
+        ) {
+          return;
+        }
         if (d.name && typeof d.value === 'number') {
-          // 订单净收入特殊口径：
-          //   小额打款 → 取首层 value；
-          //   纯收支分类 → 收入金额（入账）＝首层 value 为正的部分；
-          //   其余 → details 原值
-          let detailValue = d.value;
-          if (d.name === '订单净收入' && cat.name === '小额打款') {
-            detailValue = typeof cat.value === 'number' ? cat.value : 0;
-          } else if (d.name === '订单净收入' && cat.name && dyCategoryMeta.get(cat.name)?.pure) {
-            detailValue = typeof cat.value === 'number' && cat.value > 0 ? cat.value : 0;
-          }
-          acc[d.name] = (acc[d.name] || 0) + detailValue;
+          acc[d.name] = (acc[d.name] || 0) + d.value;
         }
       });
+      // 订单净收入：仅小额打款按行金额回填，其余取 details 原值
+      acc['订单净收入'] = (acc['订单净收入'] || 0) + dyOrderNetIncomeOf(cat);
       const v = typeof cat.value === 'number' ? cat.value : 0;
       incomeSum += dyIncomeOf(v);
-      // 支出金额（出账）：取动账金额为负的部分
       expenseSum += dyOutgoOf(v);
     });
     // 右端两列合计
     acc['收入金额'] = incomeSum;
     acc['支出金额'] = expenseSum;
     return acc;
-  }, [dyStatData, dyCategoryMeta]);
+  }, [dyStatData]);
 
   // 汇总费用表（只取 平台费用 / 推广费用 两类）：
   // 行两类来源，行的数据取金额、列的数据取当列总计：
@@ -543,116 +755,100 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
   }, [dyExpenseSummaryRows]);
 
   // 抖音余额对账（最上面的汇总表）：
-  //   本期收款 = 订单净收入（details 中「订单净收入」项）各分类之和（订单净收入合计）
-  //   本期费用 = 合计的平台服务费 + 合计的佣金 + 合计的服务商佣金 + 合计的招商服务费
-  //             + 合计的站外推广费（均保留负号）
-  //             + 除 小额打款 / 提现 / 评价有礼活动资金回退 外的各「纯收支」分类（其余明细列均为 0）的
-  //               支出金额（出账，首层 value 为负的部分，保留负号）
-  //             + 分类为 平台费用 / 推广费用 的各行 的收入金额（入账，首层 value 为正的部分，冲减）
+  //   本期收款 = 明细表【合计】行的「订单净收入」列（仅小额打款按行金额回填）
+  //   本期费用 = 明细表【合计】行的五个费用列
+  //             + 分类为 平台费用 / 推广费用 的各行：支出金额（出账）+ 收入金额（入账）
+  //             + 前端维护的自定义取数单元格（x/y 坐标命中任意金额格）
   //   期末余额 / 上月余额 = 各渠道月账单的 endingBalance / beginningBalance
   //   提现 = 业务描述（分类别）为「提现」那一行的支出金额（出账）；结息 = 默认 0
   //   计算余额 = 上月余额 + 本期收款 + 本期费用 + 提现 + 结息
   //   校验     = 计算余额 - 期末余额
   const dySummary = useMemo(() => {
-    // 本期收款 = 订单净收入合计（所有分类 details 中「订单净收入」项之和）
-    //   小额打款 → 取首层 value；
-    //   纯收支分类 → 收入金额（入账）＝首层 value 为正的部分；
-    //   其余 → details 原值
+    // 本期收款 = 订单净收入合计（仅小额打款按行金额回填，其余取 details 原值）
     let incomeTotal = 0;
-    // 逐项拆解（说明面板展示用，不影响计算结果）
     const incomeItems: { label: string; value: number }[] = [];
     dyStatData.forEach((cat) => {
-      if (cat.name === '小额打款') {
-        const v = typeof cat.value === 'number' ? cat.value : 0;
-        incomeTotal += v;
-        incomeItems.push({ label: `${cat.name || '-'}（取行金额）`, value: v });
-        return;
-      }
-      if (cat.name && dyCategoryMeta.get(cat.name)?.pure) {
-        const v = typeof cat.value === 'number' && cat.value > 0 ? cat.value : 0;
-        incomeTotal += v;
-        if (v !== 0) incomeItems.push({ label: `${cat.name}（纯收支，取正数）`, value: v });
-        return;
-      }
-      const net = (cat.details || []).find((d) => d.name === '订单净收入');
-      if (net && typeof net.value === 'number') {
-        incomeTotal += net.value;
-        if (net.value !== 0) {
-          incomeItems.push({ label: `${cat.name || '-'}（取订单净收入）`, value: net.value });
-        }
+      const v = dyOrderNetIncomeOf(cat);
+      incomeTotal += v;
+      if (dyHasOrderNetIncome(cat)) {
+        incomeItems.push({
+          label:
+            cat.name === '小额打款'
+              ? `${cat.name}（取行金额回填）`
+              : `${cat.name || '-'}（订单净收入）`,
+          value: v,
+        });
       }
     });
 
-    // 本期费用：
-    //   1) 五项费用列的纵向合计，均保留负号（平台服务费 / 佣金 / 服务商佣金 / 招商服务费 / 站外推广费）
-    //   2) 一般规则：除 小额打款 / 提现 / 评价有礼活动资金回退 外，「纯收支」分类（其余明细列均为 0）的
-    //      支出金额（出账）＝首层 value 为负的部分（保留负号）计入本期费用
-    const asNegative = (n: number | undefined) => {
-      if (typeof n !== 'number') return 0;
-      return n < 0 ? n : -n;
-    };
+    // 本期费用 = 合计行五费用列 + 平台费用/推广费用分类行的（支出金额+收入金额）
     let expenseTotal = 0;
-    let feeColumnTotal = 0; // 五费用列合计（说明面板展示用）
+    let feeColumnTotal = 0;
     const feeItems: { label: string; value: number }[] = [];
-    ['平台服务费', '佣金', '服务商佣金', '招商服务费', '站外推广费'].forEach((key) => {
-      const v = asNegative(dyStatSummaryRow[key]);
+    DY_EXPENSE_FEE_COLUMNS.forEach((key) => {
+      const v = typeof dyStatSummaryRow[key] === 'number' ? dyStatSummaryRow[key] : 0;
       feeColumnTotal += v;
-      if (v !== 0) feeItems.push({ label: key, value: v });
+      feeItems.push({ label: key, value: v });
     });
     expenseTotal += feeColumnTotal;
-    const outgoOf = (cat: FinanceDyCostStatVo | undefined) => (cat ? dyOutgoOf(cat.value) : 0);
-    let pureExpenseTotal = 0; // 纯收支行「支出金额（出账）」合计（说明面板展示用）
-    const pureItems: { label: string; value: number }[] = [];
-    dyStatData.forEach((cat) => {
-      if (!cat.name || cat.name === '小额打款' || cat.name === '提现') return;
-      if (dyCategoryMeta.get(cat.name)?.pure) {
-        const v = outgoOf(cat);
-        pureExpenseTotal += v;
-        if (v !== 0) pureItems.push({ label: cat.name, value: v });
-      }
-    });
-    expenseTotal += pureExpenseTotal;
-    //   3) 兼容：上门取件 / 退换货运费险 / 充值基础保证金 / 消费者赔付
-    //      若未命中「纯收支」（罕见），仍单独把支出金额（出账）计入本期费用
-    ['上门取件-支付快递费', '退换货运费险', '充值基础保证金', '消费者赔付'].forEach(
-      (categoryName) => {
-        const cat = dyStatData.find((c) => c.name === categoryName);
-        const meta = cat ? dyCategoryMeta.get(categoryName) : undefined;
-        if (cat && !(meta && meta.pure)) {
-          expenseTotal += outgoOf(cat);
-        }
-      },
-    );
-    //   4) 分类为 平台费用 / 推广费用 的各行：其收入金额（入账，首层 value 为正的部分）计入本期费用（冲减）
-    const offsetItems: { label: string; value: number }[] = [];
-    let offsetTotal = 0;
+
+    let categoryExpenseTotal = 0;
+    const categoryItems: { label: string; value: number }[] = [];
     dyStatData.forEach((cat) => {
       const name = cat.name || '';
-      if (!name) return;
-      const category = dyBizDescOf(name).category;
-      if (category !== '平台费用' && category !== '推广费用') return;
-      // 纯收支行（如权益保险）的收入已按首层 value 计入「本期收款」（订单净收入列回填），
-      // 这里跳过，避免同一笔收入既进收款又冲减费用造成重复计算。
-      if (dyCategoryMeta.get(name)?.pure) return;
-      const v = typeof cat.value === 'number' ? cat.value : 0;
-      if (v > 0) {
-        expenseTotal += v;
-        offsetTotal += v;
-        offsetItems.push({ label: `${name}（平台/推广费用转正冲减）`, value: v });
-      }
+      if (!dyIsExpenseCategory(cat)) return;
+      const v = dyCategoryExpenseOf(cat);
+      categoryExpenseTotal += v;
+      categoryItems.push({
+        label: `${name}（支出金额（出账）+收入金额（入账））`,
+        value: v,
+      });
     });
+    expenseTotal += categoryExpenseTotal;
+
+    // 自定义取数单元格（前端维护）：x=合计 或 分类/管报名称/业务描述，y=任意动态列名
+    let customExpenseTotal = 0;
+    const customItems: { label: string; value: number }[] = [];
+    const seenCustomKeys = new Set<string>();
+    (formulaCells || []).forEach((rule) => {
+      if (!rule || !rule.xCoord || !rule.yCoord) return;
+      const key = formulaCoordKey(rule.xCoord, rule.yCoord);
+      if (seenCustomKeys.has(key)) return;
+      if (rule.xCoord === DY_SUMMARY_X_COORD) {
+        const y = rule.yCoord;
+        const exists =
+          dyDetailColumnNames.includes(y) || y === DY_Y_INCOME || y === DY_Y_EXPENSE;
+        if (!exists || dyIsSummaryDefaultExpenseCell(y)) return;
+        seenCustomKeys.add(key);
+        const value = dySummaryCellValueOf(dyStatSummaryRow, y);
+        customExpenseTotal += value;
+        customItems.push({ label: `${DY_SUMMARY_X_COORD} / ${y}`, value });
+        return;
+      }
+      const cat =
+        dyStatData.find(
+          (c) =>
+            dyRowXCoordOf(c) === rule.xCoord &&
+            (!rule.businessDesc || (c.name || '') === rule.businessDesc),
+        ) || dyStatData.find((c) => dyRowXCoordOf(c) === rule.xCoord);
+      if (!cat || !dyRowHasColumn(cat, rule.yCoord)) return;
+      if (dyIsRowDefaultExpenseCell(cat, rule.yCoord)) return;
+      seenCustomKeys.add(key);
+      const value = dyRowCellValueOf(cat, rule.yCoord);
+      customExpenseTotal += value;
+      customItems.push({ label: `${rule.xCoord} / ${rule.yCoord}`, value });
+    });
+    expenseTotal += customExpenseTotal;
 
     const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
     const lastMonthBalance = safeNum(beginningBalance);
     const endBalance = safeNum(endingBalance);
     const currentCollection = incomeTotal;
-    const currentExpense = expenseTotal; // 本期费用 = 五费用列合计 + 各纯收支分类的支出金额（出账）
-    // 提现 = 业务描述（分类别）为「提现」那一行的支出金额（出账）：
-    //   即该分类动账金额（首层 value）为负的部分（保留负号），非负则计 0
+    const currentExpense = expenseTotal;
     const withdrawCat = dyStatData.find((c) => c.name === '提现');
     const withdrawValue = typeof withdrawCat?.value === 'number' ? withdrawCat.value : 0;
     const withdraw = withdrawCat ? (withdrawValue < 0 ? withdrawValue : 0) : 0;
-    const interest = 0; // 结息固定 0
+    const interest = 0;
     const calculatedBalance =
       lastMonthBalance + currentCollection + currentExpense + withdraw + interest;
     const checkDiff = calculatedBalance - endBalance;
@@ -670,12 +866,12 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
       calculatedBalance,
       checkDiff,
       feeColumnTotal,
-      pureExpenseTotal,
-      offsetTotal,
+      categoryExpenseTotal,
+      customExpenseTotal,
       incomeItems,
       feeItems,
-      pureItems,
-      offsetItems,
+      categoryItems,
+      customItems,
     };
   }, [
     dyStatData,
@@ -683,8 +879,9 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     currentShopName,
     beginningBalance,
     endingBalance,
-    dyCategoryMeta,
     dyStatSummaryRow,
+    dyDetailColumnNames,
+    formulaCells,
   ]);
 
   // 展开说明时锁死 Modal body 的滚动：body 自带 max-height:74vh + overflow-y:auto，
@@ -886,6 +1083,10 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
         onCancel={() => {
           setStatModalVisible(false);
           setLogicVisible(false);
+          setActiveContribution(null);
+          setFormulaCells([]);
+          setEditingExpense(false);
+          setEditingFormulaCells([]);
         }}
         footer={null}
         width={logicVisible ? 1720 : 1200}
@@ -1007,7 +1208,12 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                   width: 110,
                   align: 'right' as const,
                   render: (value: number) => (
-                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                    <ContributionAmount
+                      value={value}
+                      kind="currentCollection"
+                      activeKind={activeContribution}
+                      onToggle={toggleContribution}
+                    />
                   ),
                 },
                 {
@@ -1017,7 +1223,12 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                   width: 110,
                   align: 'right' as const,
                   render: (value: number) => (
-                    <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                    <ContributionAmount
+                      value={value}
+                      kind="currentExpense"
+                      activeKind={activeContribution}
+                      onToggle={toggleContribution}
+                    />
                   ),
                 },
                 {
@@ -1083,6 +1294,57 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
               style={{ fontSize: 12, marginBottom: 16 }}
               pagination={false}
               scroll={{ x: 1030 }}
+            />
+
+            <ContributionDetailPanel
+              kind={activeContribution}
+              groups={
+                activeContribution === 'currentCollection'
+                  ? [
+                      {
+                        title: '抖音费用明细：各行「订单净收入」列（仅小额打款按行金额回填）',
+                        items: dySummary.incomeItems,
+                        subtotal: dySummary.currentCollection,
+                        subtotalLabel: '= 余额对账「本期收款」',
+                      },
+                    ]
+                  : activeContribution === 'currentExpense'
+                    ? [
+                        {
+                          title: '一、明细表【合计】行的五个费用列',
+                          items: dySummary.feeItems,
+                          subtotal: dySummary.feeColumnTotal,
+                          subtotalLabel: '五费用列合计',
+                        },
+                        {
+                          title:
+                            '二、分类为 平台费用 / 推广费用 的各行（支出金额（出账）+收入金额（入账））',
+                          items: dySummary.categoryItems,
+                          subtotal: dySummary.categoryExpenseTotal,
+                          subtotalLabel: '平台 / 推广费用分类行合计',
+                        },
+                        {
+                          title: '三、自定义取数单元格（前端维护，y 坐标可为任意列名）',
+                          items: dySummary.customItems,
+                          subtotal: dySummary.customExpenseTotal,
+                          subtotalLabel: '自定义单元格合计',
+                        },
+                      ]
+                    : []
+              }
+              hint={
+                activeContribution === 'currentExpense'
+                  ? '可在「抖音费用明细」右上角点击「编辑本期费用」，再点击金额格（合计行或明细行任意列）选择或取消，最后点保存。'
+                  : undefined
+              }
+              total={
+                activeContribution === 'currentCollection'
+                  ? dySummary.currentCollection
+                  : activeContribution === 'currentExpense'
+                    ? dySummary.currentExpense
+                    : null
+              }
+              onClose={() => setActiveContribution(null)}
             />
 
             {/* 各平台推广费（infoName 不为 null 的行；无数据时整块不渲染） */}
@@ -1178,12 +1440,41 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
             />
 
             {/* 明细表：业务描述（分类别）= data 第一层 name；后续各列 = details 里各费用项 */}
-            <div className="stat-section-title">
-              抖音费用明细（按业务分类）
-              {dyStatData.length > 0 && (
-                <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
-                  （共 {dyStatData.length} 项，最下面一行【合计】为每列总和）
-                </span>
+            <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
+              <span>
+                抖音费用明细（按业务分类）
+                {dyStatData.length > 0 && (
+                  <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
+                    （共 {dyStatData.length} 项，最下面一行【合计】为每列总和）
+                  </span>
+                )}
+              </span>
+              {editingExpense ? (
+                <Space size={8} style={{ fontWeight: 'normal' }}>
+                  <span style={{ fontSize: 12, color: '#8c6d1f' }}>
+                    点击金额格选择/取消，选好后点保存（滑过不高亮）
+                  </span>
+                  <Button
+                    type="primary"
+                    size="small"
+                    loading={savingFormula}
+                    onClick={saveFormulaCells}
+                  >
+                    保存
+                  </Button>
+                  <Button size="small" onClick={cancelEditExpense} disabled={savingFormula}>
+                    取消
+                  </Button>
+                </Space>
+              ) : (
+                <Button
+                  size="small"
+                  style={{ fontWeight: 'normal' }}
+                  disabled={statLoading || !dyStatData.length}
+                  onClick={beginEditExpense}
+                >
+                  编辑本期费用
+                </Button>
               )}
             </div>
             <Table
@@ -1252,33 +1543,75 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                         <Table.Summary.Cell index={0} align="left" colSpan={3}>
                           <span style={{ fontSize: 12, fontWeight: 'bold' }}>合计</span>
                         </Table.Summary.Cell>
-                        {dyDetailColumnNames.map((detailName, idx) => (
-                          <Table.Summary.Cell key={detailName} index={idx + 3} align="right">
-                            <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                              {dyStatSummaryRow[detailName] !== undefined
-                                ? dyStatSummaryRow[detailName].toFixed(2)
-                                : '0.00'}
-                            </span>
-                          </Table.Summary.Cell>
-                        ))}
-                        <Table.Summary.Cell
-                          key="收入金额"
-                          index={dyDetailColumnNames.length + 3}
-                          align="right"
-                        >
-                          <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                            {dyStatSummaryRow['收入金额']?.toFixed(2) ?? '0.00'}
-                          </span>
-                        </Table.Summary.Cell>
-                        <Table.Summary.Cell
-                          key="支出金额"
-                          index={dyDetailColumnNames.length + 4}
-                          align="right"
-                        >
-                          <span style={{ fontSize: 12, fontWeight: 'bold' }}>
-                            {dyStatSummaryRow['支出金额']?.toFixed(2) ?? '0.00'}
-                          </span>
-                        </Table.Summary.Cell>
+                        {dyDetailColumnNames.map((detailName, idx) => {
+                          const cellProps = dyCellPropsOf({
+                            xCoord: DY_SUMMARY_X_COORD,
+                            yCoord: detailName,
+                            defaultExpense: dyIsSummaryDefaultExpenseCell(detailName),
+                          });
+                          return (
+                            <Table.Summary.Cell
+                              key={detailName}
+                              index={idx + 3}
+                              align="right"
+                              className={cellProps.className}
+                            >
+                              <span
+                                style={{ fontSize: 12, fontWeight: 'bold', display: 'block' }}
+                                onClick={cellProps.onClick}
+                                title={cellProps.title}
+                              >
+                                {dyStatSummaryRow[detailName] !== undefined
+                                  ? dyStatSummaryRow[detailName].toFixed(2)
+                                  : '0.00'}
+                              </span>
+                            </Table.Summary.Cell>
+                          );
+                        })}
+                        {(() => {
+                          const cellProps = dyCellPropsOf({
+                            xCoord: DY_SUMMARY_X_COORD,
+                            yCoord: DY_Y_INCOME,
+                          });
+                          return (
+                            <Table.Summary.Cell
+                              key="收入金额"
+                              index={dyDetailColumnNames.length + 3}
+                              align="right"
+                              className={cellProps.className}
+                            >
+                              <span
+                                style={{ fontSize: 12, fontWeight: 'bold', display: 'block' }}
+                                onClick={cellProps.onClick}
+                                title={cellProps.title}
+                              >
+                                {dyStatSummaryRow['收入金额']?.toFixed(2) ?? '0.00'}
+                              </span>
+                            </Table.Summary.Cell>
+                          );
+                        })()}
+                        {(() => {
+                          const cellProps = dyCellPropsOf({
+                            xCoord: DY_SUMMARY_X_COORD,
+                            yCoord: DY_Y_EXPENSE,
+                          });
+                          return (
+                            <Table.Summary.Cell
+                              key="支出金额"
+                              index={dyDetailColumnNames.length + 4}
+                              align="right"
+                              className={cellProps.className}
+                            >
+                              <span
+                                style={{ fontSize: 12, fontWeight: 'bold', display: 'block' }}
+                                onClick={cellProps.onClick}
+                                title={cellProps.title}
+                              >
+                                {dyStatSummaryRow['支出金额']?.toFixed(2) ?? '0.00'}
+                              </span>
+                            </Table.Summary.Cell>
+                          );
+                        })()}
                       </Table.Summary.Row>
                     )
                   : undefined
@@ -1320,12 +1653,17 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                   {
                     label: '本期收款',
                     value: dySummary.currentCollection,
-                    source: <>「抖音费用明细」最下面【合计】行的「订单净收入」列</>,
+                    source: <>明细表【合计】行「订单净收入」列（仅小额打款按行金额回填）</>,
                   },
                   {
                     label: '本期费用',
                     value: dySummary.currentExpense,
-                    source: <>见下方「本期费用拆解」：合计行五费用列 + 纯收支行支出金额</>,
+                    source: (
+                      <>
+                        见下方「本期费用拆解」：合计行五费用列 + 平台费用/推广费用分类行的
+                        支出金额（出账）+收入金额（入账）+ 自定义取数单元格
+                      </>
+                    ),
                   },
                   {
                     label: '提现',
@@ -1354,7 +1692,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                 ]}
                 detail={
                   <LogicBreakdown
-                    title="本期费用拆解（余额对账的「本期费用」由这三块相加）"
+                    title="本期费用拆解（余额对账的「本期费用」由以下金额相加）"
                     groups={[
                       {
                         title: '一、明细表【合计】行的五个费用列',
@@ -1366,29 +1704,36 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                         subtotalLabel: '五费用列合计',
                       },
                       {
-                        title: '二、纯收支行的「支出金额（出账）」',
-                        items: dySummary.pureItems.map((it) => ({
+                        title:
+                          '二、分类为 平台费用 / 推广费用 的各行：支出金额（出账）+收入金额（入账）',
+                        items: dySummary.categoryItems.map((it) => ({
                           label: it.label,
                           value: it.value,
                         })),
-                        subtotal: dySummary.pureExpenseTotal,
-                        subtotalLabel: '纯收支行合计（带负号直接相加）',
+                        subtotal: dySummary.categoryExpenseTotal,
+                        subtotalLabel: '平台 / 推广费用分类行合计',
                       },
                       {
-                        title: '三、平台 / 推广费用行的「收入金额（入账）」冲减',
-                        items: dySummary.offsetItems.map((it) => ({
+                        title: '三、自定义取数单元格（前端维护，y 坐标可为任意列名）',
+                        items: dySummary.customItems.map((it) => ({
                           label: it.label,
                           value: it.value,
                         })),
-                        subtotal: dySummary.offsetTotal,
-                        subtotalLabel: '收入冲减合计（正数，冲减费用）',
+                        subtotal: dySummary.customExpenseTotal,
+                        subtotalLabel: '自定义单元格合计',
                       },
                       {
                         title: '四、合计',
                         items: [
                           { label: '① 五费用列合计', value: dySummary.feeColumnTotal },
-                          { label: '② 纯收支行合计', value: dySummary.pureExpenseTotal },
-                          { label: '③ 收入冲减合计', value: dySummary.offsetTotal },
+                          {
+                            label: '② 平台 / 推广费用分类行合计',
+                            value: dySummary.categoryExpenseTotal,
+                          },
+                          {
+                            label: '③ 自定义取数单元格合计',
+                            value: dySummary.customExpenseTotal,
+                          },
                         ],
                         subtotal: dySummary.currentExpense,
                         subtotalLabel: '= 余额对账的「本期费用」',
@@ -1402,34 +1747,24 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
           >
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               <li>
-                <strong>一、明细表怎么取数（看【合计】行 + 纯收支行）</strong>
+                <strong>一、明细表怎么取数</strong>
                 <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
                   <div>
                     · <strong>本期收款</strong> = 明细表最下面【合计】行的「订单净收入」列
-                    （纯收支行的收入金额已回填到该列，如「权益保险」）。
+                    （仅「小额打款」按行金额回填到该列）。
                   </div>
                   <div>
                     · <strong>本期费用</strong> = 【合计】行的 平台服务费 + 佣金 + 服务商佣金 +
-                    招商服务费 + 站外推广费（都保留负号），再加所有纯收支行的「支出金额（出账）」，
-                    再加分类为 平台费用 / 推广费用
-                    且不是纯收支行的「收入金额（入账）」（正数，冲减费用；
-                    纯收支行已计入本期收款，不再冲减）。
+                    招商服务费 + 站外推广费，再加分类为 平台费用 / 推广费用
+                    的各行「支出金额（出账）+ 收入金额（入账）」，再加自定义取数单元格。
                   </div>
                   <div>
-                    · 纯收支行 = 除 小额打款 / 提现 / 评价有礼活动资金回退
-                    外，接口明细里的订单净收入 和各费用项原始值全为 0
-                    的行；页面上这类行的「订单净收入」列会用收入金额（入账）回填，
-                    所以看起来不一定为 0.00（如「权益保险」）。
+                    · 点「抖音费用明细」右上角「编辑本期费用」后，可点击合计行或明细行任意金额格
+                    选择/取消，点「保存」写入后端；y 坐标支持任意动态列名（不必是收入/支出/计算结果）。
                   </div>
                   <div>
-                    · 只加「支出金额（出账）」列，
-                    <strong>本身是负数，直接带着负号相加，不要取绝对值</strong>；
-                    例：消费者赔付「支出金额（出账）」是 -24.80，就按 -24.80 加。
-                    收入类纯收支行（如「权益保险」）这一列是 0.00，不加。
-                  </div>
-                  <div>
-                    · <strong>提现</strong> = 明细表「提现」行的「支出金额（出账）」（负数）；
-                    <strong>结息</strong>固定 0。
+                    · 金额本身带正负号，直接相加；<strong>提现</strong> =
+                    明细表「提现」行的「支出金额（出账）」（负数）；<strong>结息</strong>固定 0。
                   </div>
                 </div>
               </li>
@@ -1447,10 +1782,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                 </div>
               </li>
               <li>
-                <strong>
-                  附：业务描述 → 分类 / 管报名称映射（影响明细表分组、「汇总费用」/
-                  导出，以及本期费用的收入冲减）
-                </strong>
+                <strong>附：业务描述 → 分类 / 管报名称映射（影响明细表分组、「汇总费用」/ 导出）</strong>
                 <div style={{ marginLeft: 16, lineHeight: 1.8 }}>
                   <div>· 分类、管报名称由前端 dyFeeMapping 硬编码映射，不取接口返回字段。</div>
                   <div>
@@ -1462,9 +1794,8 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
                     两类，归入「其他」的行不会出现在这两处（明细表中仍会展示）。
                   </div>
                   <div>
-                    · 分类还会影响本期费用：平台费用 / 推广费用
-                    行的收入金额（入账）会以正数冲减费用；
-                    纯收支行（如「权益保险」）的收入已计入本期收款，不再冲减，避免重复计算。
+                    · 分类为 平台费用 / 推广费用的行，其「支出金额（出账）+收入金额（入账）」
+                    会计入本期费用。
                   </div>
                 </div>
                 <LogicMappingTable

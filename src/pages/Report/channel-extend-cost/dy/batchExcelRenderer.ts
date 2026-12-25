@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { appendPromotionSheet, type PromotionSheetData } from '../common/excelRenderer';
+import { getDyOrderNetIncome } from './batchStatBuilder';
 import type { DyBatchStatResult, DyExpenseRow } from './batchStatBuilder';
 import type { FinanceDyCostStatVo } from '@/services/channelExtendCostApi';
 import { dyBizDescOf, dyColumnMetaOf, dyOutgoOf, sortDyRowsByCategory } from './dyFeeMapping';
@@ -240,16 +241,9 @@ function renderDetailSheet(
     const values: (string | number)[] = [bizMeta.category, bizMeta.mgmtName, cat.name || ''];
     result.columnNames.forEach((colName) => {
       if (colName === '订单净收入') {
-        // 小额打款：订单净收入取首层 value（注意非 details 里的「订单净收入」值）
-        if (cat.name === '小额打款') {
-          values.push(round2(typeof cat.value === 'number' ? cat.value : 0));
-          return;
-        }
-        // 纯收支分类：订单净收入 = 收入金额（入账）
-        if (cat.name && result.categoryMeta.get(cat.name)?.pure) {
-          values.push(round2(typeof cat.value === 'number' && cat.value > 0 ? cat.value : 0));
-          return;
-        }
+        // 订单净收入：仅小额打款按行金额回填，其余取 details 原值
+        values.push(round2(getDyOrderNetIncome(cat)));
+        return;
       }
       values.push(round2(detailValueOf(cat, colName)));
     });

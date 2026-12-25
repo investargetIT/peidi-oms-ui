@@ -133,13 +133,13 @@ export function buildWmStat(args: {
     const itemLabel = `${it.businessType || '-'}（${it.accountType || '-'}）`;
     if (category === '收款') {
       collectionSum += amount;
-      if (amount !== 0) collectionItems.push({ label: itemLabel, value: amount });
+      collectionItems.push({ label: itemLabel, value: amount });
     } else if (category === '提现') {
       withdrawSum += amount;
-      if (amount !== 0) withdrawItems.push({ label: itemLabel, value: amount });
+      withdrawItems.push({ label: itemLabel, value: amount });
     } else {
       feeExpenseSum += amount;
-      if (amount !== 0) expenseItems.push({ label: itemLabel, value: amount });
+      expenseItems.push({ label: itemLabel, value: amount });
     }
     if (it.accountType === '收入') income += rawAmount;
     else if (it.accountType === '支出') expense += amount; // amount 已为负

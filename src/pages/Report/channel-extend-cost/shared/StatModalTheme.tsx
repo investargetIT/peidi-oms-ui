@@ -80,6 +80,33 @@ const StatModalTheme: React.FC = () => (
       font-weight: 600;
     }
 
+    /* 汇总金额（本期收款 / 本期费用）可点击：点击后展示取数明细并高亮来源金额 */
+    .stat-stat-modal .stat-contribution-trigger {
+      cursor: pointer;
+      border-bottom: 1px dashed #bfbfbf;
+    }
+    .stat-stat-modal .stat-contribution-trigger.is-active {
+      background: #fff1a8;
+      border: 1px solid #fadb14;
+      border-radius: 3px;
+      padding: 1px 4px;
+    }
+    /* 参与汇总的金额单元格：黄底高亮（覆盖行 hover / 合并行原有底色） */
+    .stat-stat-modal .ant-table-tbody > tr > td.stat-contribution-cell,
+    .stat-stat-modal .ant-table-tbody > tr:hover > td.stat-contribution-cell,
+    .stat-stat-modal .ant-table-summary > tr > td.stat-contribution-cell,
+    .stat-stat-modal .ant-table-summary > tr:hover > td.stat-contribution-cell {
+      background: #ffe58f !important;
+    }
+    /* 编辑本期费用时：金额格可点击，但滑过不高亮，只有点击才选中/取消 */
+    .stat-stat-modal .ant-table-tbody > tr > td.stat-formula-edit-cell {
+      cursor: pointer;
+      user-select: none;
+    }
+    .stat-stat-modal .ant-table-tbody > tr:hover > td.stat-formula-edit-cell:not(.stat-contribution-cell) {
+      background: transparent !important;
+    }
+
     /* 区块标题：蓝色竖条 + 统一间距 */
     .stat-section-title {
       display: flex;

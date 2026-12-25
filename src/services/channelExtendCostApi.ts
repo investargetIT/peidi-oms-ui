@@ -833,6 +833,39 @@ export class ChannelExtendCostApi {
       params: { id },
     });
   }
+
+  /**
+   * 查询渠道推广费用汇总金额取数单元格配置
+   * GET /oms/finance/channel-extend-cost/fee-formula-cell/list
+   */
+  static async getFeeFormulaCells(params: {
+    channel: string;
+    formulaType?: FinanceFeeFormulaType;
+  }): Promise<{
+    code: number;
+    data: FinanceFeeFormulaCell[];
+    msg: string;
+    success?: boolean;
+  }> {
+    return channelExtendCostRequest.get('/fee-formula-cell/list', {
+      params,
+      showLoading: false,
+      showErrorMessage: false,
+    });
+  }
+
+  /**
+   * 保存渠道推广费用汇总金额取数单元格配置（按渠道 + 汇总项整体覆盖）
+   * POST /oms/finance/channel-extend-cost/fee-formula-cell/save
+   */
+  static async saveFeeFormulaCells(req: FinanceFeeFormulaCellSaveReq): Promise<{
+    code: number;
+    data: FinanceFeeFormulaCell[];
+    msg: string;
+    success?: boolean;
+  }> {
+    return channelExtendCostRequest.post('/fee-formula-cell/save', req);
+  }
 }
 
 export interface FinanceFeeReportImportItem {
@@ -865,6 +898,33 @@ export interface FinanceFeeCustomMappingSaveReq {
   firstLevel: string;
   secondLevel: string;
   taxRate: number;
+}
+
+export type FinanceFeeFormulaType = 'currentCollection' | 'currentExpense';
+
+export interface FinanceFeeFormulaCell {
+  id?: number;
+  channel: string;
+  formulaType: FinanceFeeFormulaType;
+  /** 行坐标：一级分类/二级分类/业务描述 */
+  xCoord: string;
+  /** 列坐标：计算结果 / 收入金额 / 支出金额 */
+  yCoord: string;
+  businessCode?: string | null;
+  businessDesc?: string | null;
+}
+
+export interface FinanceFeeFormulaCellItemSaveReq {
+  xCoord: string;
+  yCoord: string;
+  businessCode?: string;
+  businessDesc?: string;
+}
+
+export interface FinanceFeeFormulaCellSaveReq {
+  channel: string;
+  formulaType: FinanceFeeFormulaType;
+  items: FinanceFeeFormulaCellItemSaveReq[];
 }
 
 export interface FinanceFeeReportImportReq {

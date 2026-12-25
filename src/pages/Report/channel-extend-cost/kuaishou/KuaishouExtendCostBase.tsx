@@ -11,6 +11,12 @@ import ChannelExtendCostApi, {
 import { displayShopName } from '../common/shopNameMap';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import {
+  ContributionAmount,
+  ContributionDetailPanel,
+  CONTRIBUTION_CELL_CLASS,
+  type ContributionKind,
+} from '../shared/ContributionHighlight';
+import {
   LogicInfoSplitLayout,
   ModalTitleWithLogic,
   LogicBreakdown,
@@ -58,6 +64,10 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
   // 余额：取各渠道月账单的 beginningBalance / endingBalance
   const [beginningBalance, setBeginningBalance] = useState<number | null>(null);
   const [endingBalance, setEndingBalance] = useState<number | null>(null);
+  // 当前点击高亮的汇总项（本期收款 / 本期费用）
+  const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
+  const toggleContribution = (kind: ContributionKind) =>
+    setActiveContribution((prev) => (prev === kind ? null : kind));
 
   const [searchAccountType, setSearchAccountType] = useState<string>('');
   const [searchShopId, setSearchShopId] = useState<number | undefined>(undefined);
@@ -136,6 +146,7 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
     setEndingBalance(null);
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
+    setActiveContribution(null);
     setStatModalVisible(true);
     setStatLoading(true);
     try {
@@ -361,6 +372,7 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
         onCancel={() => {
           setStatModalVisible(false);
           setLogicVisible(false);
+          setActiveContribution(null);
         }}
         footer={null}
         width={logicVisible ? 1720 : 1200}
@@ -578,7 +590,12 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
                 width: 80,
                 align: 'right' as const,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentCollection"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -588,7 +605,12 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
                 width: 80,
                 align: 'right' as const,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentExpense"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -655,6 +677,39 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
             scroll={{ x: 950 }}
           />
 
+          <ContributionDetailPanel
+            kind={activeContribution}
+            groups={
+              activeContribution === 'currentCollection'
+                ? [
+                    {
+                      title: '快手费用统计：收入列各行',
+                      items: kuaishouSummary.incomeItems,
+                      subtotal: kuaishouSummary.currentCollection,
+                      subtotalLabel: '= 余额对账「本期收款」',
+                    },
+                  ]
+                : activeContribution === 'currentExpense'
+                  ? [
+                      {
+                        title: '快手费用统计：支出列各行',
+                        items: kuaishouSummary.expenseItems,
+                        subtotal: kuaishouSummary.currentExpense,
+                        subtotalLabel: '= 余额对账「本期费用」',
+                      },
+                    ]
+                  : []
+            }
+            total={
+              activeContribution === 'currentCollection'
+                ? kuaishouSummary.currentCollection
+                : activeContribution === 'currentExpense'
+                  ? kuaishouSummary.currentExpense
+                  : null
+            }
+            onClose={() => setActiveContribution(null)}
+          />
+
           <div className="stat-section-title">
             快手费用统计
             {kuaishouStatRows.rows.length > 0 && (
@@ -700,6 +755,10 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
                 key: 'income',
                 width: 120,
                 align: 'right' as const,
+                onCell: () =>
+                  activeContribution === 'currentCollection'
+                    ? { className: CONTRIBUTION_CELL_CLASS }
+                    : {},
                 render: (value: number) => {
                   const v = typeof value === 'number' ? value : 0;
                   return (
@@ -721,6 +780,10 @@ const KuaishouExtendCostBase: React.FC<KuaishouExtendCostBaseProps> = ({
                 key: 'expense',
                 width: 120,
                 align: 'right' as const,
+                onCell: () =>
+                  activeContribution === 'currentExpense'
+                    ? { className: CONTRIBUTION_CELL_CLASS }
+                    : {},
                 render: (value: number) => {
                   const v = typeof value === 'number' ? value : 0;
                   return (

@@ -12,6 +12,12 @@ import { displayShopName } from '../common/shopNameMap';
 import { resolveCustomFeeClassification } from '../common/customFeeMapping';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import {
+  ContributionAmount,
+  ContributionDetailPanel,
+  CONTRIBUTION_CELL_CLASS,
+  type ContributionKind,
+} from '../shared/ContributionHighlight';
+import {
   LogicInfoSplitLayout,
   ModalTitleWithLogic,
   LogicBreakdown,
@@ -64,6 +70,10 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
   // 余额：取各渠道月账单的 beginningBalance / endingBalance
   const [beginningBalance, setBeginningBalance] = useState<number | null>(null);
   const [endingBalance, setEndingBalance] = useState<number | null>(null);
+  // 当前点击高亮的汇总项（本期收款 / 本期费用）
+  const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
+  const toggleContribution = (kind: ContributionKind) =>
+    setActiveContribution((prev) => (prev === kind ? null : kind));
 
   const [searchAccountType, setSearchAccountType] = useState<string>('');
   const [searchShopId, setSearchShopId] = useState<number | undefined>(undefined);
@@ -142,6 +152,7 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
     setEndingBalance(null);
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
+    setActiveContribution(null);
     setStatModalVisible(true);
     setStatLoading(true);
     try {
@@ -201,12 +212,12 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
       }
       if (it.type === '收入') {
         incomeAll += v;
-        if (it.name !== '提现' && v !== 0) {
+        if (it.name !== '提现') {
           incomeItems.push({ label: `${it.name || '-'}（收入列）`, value: v });
         }
       } else {
         expenseAll += v;
-        if (it.name !== '提现' && v !== 0) {
+        if (it.name !== '提现') {
           expenseItems.push({ label: `${it.name || '-'}（支出列）`, value: v });
         }
       }
@@ -460,6 +471,7 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
         onCancel={() => {
           setStatModalVisible(false);
           setLogicVisible(false);
+          setActiveContribution(null);
         }}
         footer={null}
         width={logicVisible ? 1720 : 1200}
@@ -684,7 +696,12 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
                 width: 80,
                 align: 'right' as const,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentCollection"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -694,7 +711,12 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
                 width: 80,
                 align: 'right' as const,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentExpense"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -761,6 +783,39 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
             scroll={{ x: 950 }}
           />
 
+          <ContributionDetailPanel
+            kind={activeContribution}
+            groups={
+              activeContribution === 'currentCollection'
+                ? [
+                    {
+                      title: '小红书费用统计：收入列各行（已剔除提现行）',
+                      items: xhsSummary.incomeItems,
+                      subtotal: xhsSummary.currentCollection,
+                      subtotalLabel: '= 余额对账「本期收款」',
+                    },
+                  ]
+                : activeContribution === 'currentExpense'
+                  ? [
+                      {
+                        title: '小红书费用统计：支出列各行（已剔除提现行）',
+                        items: xhsSummary.expenseItems,
+                        subtotal: xhsSummary.currentExpense,
+                        subtotalLabel: '= 余额对账「本期费用」',
+                      },
+                    ]
+                  : []
+            }
+            total={
+              activeContribution === 'currentCollection'
+                ? xhsSummary.currentCollection
+                : activeContribution === 'currentExpense'
+                  ? xhsSummary.currentExpense
+                  : null
+            }
+            onClose={() => setActiveContribution(null)}
+          />
+
           <div className="stat-section-title">
             小红书费用统计
             {xhsStatData.length > 0 && (
@@ -806,6 +861,10 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
                 key: 'income',
                 width: 120,
                 align: 'right' as const,
+                onCell: (record: any) =>
+                  activeContribution === 'currentCollection' && record.businessDesc !== '提现'
+                    ? { className: CONTRIBUTION_CELL_CLASS }
+                    : {},
                 render: (value: number) => {
                   const v = typeof value === 'number' ? value : 0;
                   return (
@@ -827,6 +886,10 @@ const XhsExtendCostBase: React.FC<XhsExtendCostBaseProps> = ({
                 key: 'expense',
                 width: 120,
                 align: 'right' as const,
+                onCell: (record: any) =>
+                  activeContribution === 'currentExpense' && record.businessDesc !== '提现'
+                    ? { className: CONTRIBUTION_CELL_CLASS }
+                    : {},
                 render: (value: number) => {
                   const v = typeof value === 'number' ? value : 0;
                   return (

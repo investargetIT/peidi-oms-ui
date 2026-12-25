@@ -6,13 +6,31 @@ import ChannelExtendCostApi, {
   type PageRequest,
   type FinanceChannelExtendCostItemVo,
   type FinanceCostCategoryStatVo,
+  type FinanceFeeFormulaCell,
   type ShopVo,
 } from '@/services/channelExtendCostApi';
 import { displayShopName } from '../common/shopNameMap';
 import { fetchBillBalances } from './billBalanceFetcher';
-import { summaryGroups, getFeeCategory, getFeeMajorCategory } from '../common/businessCodes';
+import { summaryGroups } from '../common/businessCodes';
 import { buildStatResult } from '../common/statBuilder';
+import {
+  buildFormulaXCoord,
+  dedupeFormulaCellRules,
+  formulaCoordKey,
+  isFormulaEditableY,
+  isRecordCellSelected,
+  FORMULA_TYPE_CURRENT_EXPENSE,
+  FORMULA_Y_CALCULATE,
+  FORMULA_Y_TOTAL_EXPENSE,
+  FORMULA_Y_TOTAL_INCOME,
+} from '../common/formulaCells';
 import PromotionFeeBlock from './PromotionFeeBlock';
+import {
+  ContributionAmount,
+  ContributionDetailPanel,
+  CONTRIBUTION_CELL_CLASS,
+  type ContributionKind,
+} from './ContributionHighlight';
 import {
   LogicInfoSplitLayout,
   ModalTitleWithLogic,
@@ -87,6 +105,16 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
   const [currentShopName, setCurrentShopName] = useState<string>('');
   const [currentYearMonth, setCurrentYearMonth] = useState<string>('');
   const [currentChannel, setCurrentChannel] = useState<string>('');
+  // 当前点击高亮的汇总项（本期收款 / 本期费用）
+  const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
+  const toggleContribution = (kind: ContributionKind) =>
+    setActiveContribution((prev) => (prev === kind ? null : kind));
+  // 后端维护的「本期费用」额外取数单元格
+  const [formulaCells, setFormulaCells] = useState<FinanceFeeFormulaCell[]>([]);
+  // 编辑本期费用：点击明细表金额格选择/取消，保存后写入后端
+  const [editingExpense, setEditingExpense] = useState(false);
+  const [editingFormulaCells, setEditingFormulaCells] = useState<FinanceFeeFormulaCell[]>([]);
+  const [savingFormula, setSavingFormula] = useState(false);
 
   // 搜索条件 - 渠道由父级 Tab 决定（channel prop），不再作为搜索项
   const [searchAccountType, setSearchAccountType] = useState<string>('');
@@ -174,18 +202,34 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
     setCurrentChannel(ch || '');
+    setActiveContribution(null);
+    setFormulaCells([]);
+    setEditingExpense(false);
+    setEditingFormulaCells([]);
     setStatModalVisible(true);
     setStatLoading(true);
     try {
-      const statRes = await ChannelExtendCostApi.getCostCategoryStat({
-        shopId: shopId!,
-        yearMonth: yearMonth!,
-        channel,
-      });
+      const [statRes, formulaRes] = await Promise.all([
+        ChannelExtendCostApi.getCostCategoryStat({
+          shopId: shopId!,
+          yearMonth: yearMonth!,
+          channel,
+        }),
+        ChannelExtendCostApi.getFeeFormulaCells({
+          channel,
+          formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
+        }).catch((e) => {
+          console.warn('加载本期费用取数单元格配置失败（按无自定义配置处理）', e);
+          return null;
+        }),
+      ]);
 
       if (statRes.code !== 200) {
         message.error('获取统计数据失败');
         return;
+      }
+      if (formulaRes && formulaRes.code === 200 && Array.isArray(formulaRes.data)) {
+        setFormulaCells(formulaRes.data);
       }
 
       // 过滤掉旧接口内联的余额项（PDD_BALANCE / PDD_LAST_BALANCE），余额改由月账单接口提供
@@ -222,6 +266,7 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
         yearMonth: currentYearMonth,
         channel: currentChannel,
         shopName: currentShopName,
+        formulaCells,
       }),
     [
       statDataSource,
@@ -230,8 +275,120 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
       currentYearMonth,
       currentChannel,
       currentShopName,
+      formulaCells,
     ],
   );
+
+  // ============ 本期费用取数逻辑编辑 ============
+  const beginEditExpense = () => {
+    setEditingFormulaCells(
+      dedupeFormulaCellRules(formulaCells.map((it) => ({ ...it }))),
+    );
+    setEditingExpense(true);
+  };
+
+  const cancelEditExpense = () => {
+    setEditingExpense(false);
+    setEditingFormulaCells([]);
+  };
+
+  const defaultExpenseCellOf = (record: any, yCoord: string) =>
+    yCoord === FORMULA_Y_CALCULATE && summaryGroups[1].codes.includes(record?.businessCode);
+
+  const toggleFormulaCell = (record: any, yCoord: string) => {
+    if (!editingExpense || !isFormulaEditableY(yCoord)) return;
+    if (defaultExpenseCellOf(record, yCoord)) return;
+    const xCoord = buildFormulaXCoord(record);
+    if (!xCoord) return;
+    const key = formulaCoordKey(xCoord, yCoord);
+    setEditingFormulaCells((prev) => {
+      if (prev.some((it) => formulaCoordKey(it.xCoord, it.yCoord) === key)) {
+        return prev.filter((it) => formulaCoordKey(it.xCoord, it.yCoord) !== key);
+      }
+      return [
+        ...prev,
+        {
+          channel,
+          formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
+          xCoord,
+          yCoord,
+          businessCode: record.businessCode,
+          businessDesc: record.businessDesc,
+        },
+      ];
+    });
+  };
+
+  const saveFormulaCells = async () => {
+    setSavingFormula(true);
+    try {
+      const res = await ChannelExtendCostApi.saveFeeFormulaCells({
+        channel,
+        formulaType: FORMULA_TYPE_CURRENT_EXPENSE,
+        items: dedupeFormulaCellRules(editingFormulaCells).map((it) => ({
+          xCoord: it.xCoord,
+          yCoord: it.yCoord,
+          businessCode: it.businessCode || undefined,
+          businessDesc: it.businessDesc || undefined,
+        })),
+      });
+      if (res && res.code === 200) {
+        setFormulaCells(Array.isArray(res.data) ? res.data : []);
+        setEditingExpense(false);
+        setEditingFormulaCells([]);
+        message.success('本期费用计算逻辑已保存');
+      } else {
+        message.error(res?.msg || '保存失败');
+      }
+    } catch (e) {
+      console.error('保存本期费用计算逻辑失败:', e);
+      message.error('保存失败，请稍后重试');
+    } finally {
+      setSavingFormula(false);
+    }
+  };
+
+  const cellHighlightedOf = (record: any, yCoord: string) => {
+    if (editingExpense) {
+      return (
+        defaultExpenseCellOf(record, yCoord) ||
+        isRecordCellSelected(record, yCoord, editingFormulaCells)
+      );
+    }
+    if (activeContribution === 'currentExpense') {
+      return (
+        defaultExpenseCellOf(record, yCoord) ||
+        isRecordCellSelected(record, yCoord, formulaCells)
+      );
+    }
+    if (activeContribution === 'currentCollection') {
+      return (
+        yCoord === FORMULA_Y_CALCULATE && summaryGroups[0].codes.includes(record?.businessCode)
+      );
+    }
+    return false;
+  };
+
+  const amountCellPropsOf = (record: any, yCoord: string) => {
+    const highlighted = cellHighlightedOf(record, yCoord);
+    const editable =
+      editingExpense && isFormulaEditableY(yCoord) && !defaultExpenseCellOf(record, yCoord);
+    const classes = [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
+      .filter(Boolean)
+      .join(' ');
+    return {
+      className: classes || undefined,
+      onClick:
+        editingExpense && isFormulaEditableY(yCoord)
+          ? () => toggleFormulaCell(record, yCoord)
+          : undefined,
+      title: editingExpense
+        ? defaultExpenseCellOf(record, yCoord)
+          ? '已按默认规则计入本期费用'
+          : '点击选择/取消该金额格（计入本期费用）'
+        : undefined,
+    };
+  };
 
   // 初始化加载（每个 tab 切换时都会重新挂载，因此 mount 时拉一次即可）
   useEffect(() => {
@@ -420,6 +577,10 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
         onCancel={() => {
           setStatModalVisible(false);
           setLogicVisible(false);
+          setActiveContribution(null);
+          setFormulaCells([]);
+          setEditingExpense(false);
+          setEditingFormulaCells([]);
         }}
         footer={null}
         width={logicVisible ? 1720 : 1200}
@@ -476,7 +637,9 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                 {
                   label: '本期费用',
                   value: statResult.summary.currentExpense,
-                  source: <>见下方拆解：明细表浅橙色行（扣款类业务编码）的「计算结果」相加</>,
+                  source: (
+                    <>见下方拆解：明细表浅橙色行（扣款类业务编码）的「计算结果」相加 + 自定义维护的取数单元格</>
+                  ),
                 },
                 {
                   label: '提现',
@@ -511,7 +674,7 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                       subtotalLabel: '= 余额对账「本期收款」',
                     },
                     {
-                      title: '二、本期费用：明细表浅橙色行的「计算结果」',
+                      title: '二、本期费用：明细表浅橙色行的「计算结果」+ 自定义取数单元格',
                       items: (statResult.summary.breakdown?.expense || []).map((it) => ({
                         label: it.label,
                         value: it.value,
@@ -543,6 +706,10 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                   <div>
                     · 浅橙色行 = 扣款：本期费用 =
                     所有浅橙行「计算结果」相加（通常是负数，保留负号，不要取绝对值）。
+                  </div>
+                  <div>
+                    · 明细表右上角「编辑本期费用」：点击金额格（计算结果 / 收入金额 / 支出金额）选择或取消，
+                    点「保存」后写入后端；自定义金额格会额外计入本期费用。
                   </div>
                   <div>· 浅蓝色行 = 提现：提现 = 所有浅蓝行「计算结果」相加。</div>
                   <div>· 白色/无色行（含「上月期末余额」「期末余额」历史余额行）不参与对账。</div>
@@ -636,7 +803,12 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                 key: 'currentCollection',
                 width: 80,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentCollection"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -645,7 +817,12 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                 key: 'currentExpense',
                 width: 80,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentExpense"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -707,6 +884,44 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
             scroll={{ x: 1100 }}
           />
 
+          <ContributionDetailPanel
+            kind={activeContribution}
+            groups={
+              activeContribution === 'currentCollection'
+                ? [
+                    {
+                      title: '明细表浅绿色行的「计算结果」',
+                      items: statResult.summary.breakdown?.collection || [],
+                      subtotal: statResult.summary.currentCollection,
+                      subtotalLabel: '= 余额对账「本期收款」',
+                    },
+                  ]
+                : activeContribution === 'currentExpense'
+                  ? [
+                      {
+                        title: '明细表浅橙色行的「计算结果」+ 自定义取数单元格',
+                        items: statResult.summary.breakdown?.expense || [],
+                        subtotal: statResult.summary.currentExpense,
+                        subtotalLabel: '= 余额对账「本期费用」',
+                      },
+                    ]
+                  : []
+            }
+            hint={
+              activeContribution === 'currentExpense'
+                ? '可在「业务编码明细」右上角点击「编辑本期费用」，再点击金额格选择或取消，最后点保存。'
+                : undefined
+            }
+            total={
+              activeContribution === 'currentCollection'
+                ? statResult.summary.currentCollection
+                : activeContribution === 'currentExpense'
+                  ? statResult.summary.currentExpense
+                  : null
+            }
+            onClose={() => setActiveContribution(null)}
+          />
+
           {/* 各平台推广费（后端 infoName 不为 null 的行；无数据时整块不渲染） */}
           <PromotionFeeBlock
             groups={statResult.promotionGroups}
@@ -716,7 +931,36 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
             loading={statLoading}
           />
 
-          <div className="stat-section-title">业务编码明细</div>
+          <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
+            <span>业务编码明细</span>
+            {editingExpense ? (
+              <Space size={8} style={{ fontWeight: 'normal' }}>
+                <span style={{ fontSize: 12, color: '#8c6d1f' }}>
+                  点击金额格选择/取消，选好后点保存（滑过不高亮）
+                </span>
+                <Button
+                  type="primary"
+                  size="small"
+                  loading={savingFormula}
+                  onClick={saveFormulaCells}
+                >
+                  保存
+                </Button>
+                <Button size="small" onClick={cancelEditExpense} disabled={savingFormula}>
+                  取消
+                </Button>
+              </Space>
+            ) : (
+              <Button
+                size="small"
+                style={{ fontWeight: 'normal' }}
+                disabled={statLoading || !statDataSource.length}
+                onClick={beginEditExpense}
+              >
+                编辑本期费用
+              </Button>
+            )}
+          </div>
 
           {/* 业务编码明细表格 */}
           {(() => {
@@ -808,8 +1052,12 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                     dataIndex: 'totalIncome',
                     key: 'totalIncome',
                     width: 100,
+                    onCell: (record: any) =>
+                      amountCellPropsOf(record, FORMULA_Y_TOTAL_INCOME),
                     render: (value: number) => (
-                      <span style={{ fontSize: 12 }}>{value?.toFixed(2) || '-'}</span>
+                      <span style={{ fontSize: 12 }}>
+                        {typeof value === 'number' ? value.toFixed(2) : '-'}
+                      </span>
                     ),
                   },
                   {
@@ -817,8 +1065,12 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                     dataIndex: 'totalExpense',
                     key: 'totalExpense',
                     width: 100,
+                    onCell: (record: any) =>
+                      amountCellPropsOf(record, FORMULA_Y_TOTAL_EXPENSE),
                     render: (value: number) => (
-                      <span style={{ fontSize: 12 }}>{value?.toFixed(2) || '-'}</span>
+                      <span style={{ fontSize: 12 }}>
+                        {typeof value === 'number' ? value.toFixed(2) : '-'}
+                      </span>
                     ),
                   },
                   {
@@ -826,8 +1078,12 @@ const ChannelExtendCostBase: React.FC<ChannelExtendCostBaseProps> = ({
                     dataIndex: 'calculate',
                     key: 'calculate',
                     width: 120,
+                    onCell: (record: any) =>
+                      amountCellPropsOf(record, FORMULA_Y_CALCULATE),
                     render: (value: number) => (
-                      <span style={{ fontSize: 12 }}>{value?.toFixed(2) || '-'}</span>
+                      <span style={{ fontSize: 12 }}>
+                        {typeof value === 'number' ? value.toFixed(2) : '-'}
+                      </span>
                     ),
                   },
                 ]}

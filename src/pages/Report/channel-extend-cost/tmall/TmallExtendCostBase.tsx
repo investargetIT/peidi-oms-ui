@@ -12,6 +12,12 @@ import ChannelExtendCostApi, {
 import { displayShopName } from '../common/shopNameMap';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import {
+  ContributionAmount,
+  ContributionDetailPanel,
+  CONTRIBUTION_CELL_CLASS,
+  type ContributionKind,
+} from '../shared/ContributionHighlight';
+import {
   LogicInfoSplitLayout,
   ModalTitleWithLogic,
   LogicBreakdown,
@@ -77,6 +83,10 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
   //   endingBalance = 本月期末余额；beginningBalance = 上月余额（本月期初）
   const [beginningBalance, setBeginningBalance] = useState<number | null>(null);
   const [endingBalance, setEndingBalance] = useState<number | null>(null);
+  // 当前点击高亮的汇总项（本期收款 / 本期费用）
+  const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
+  const toggleContribution = (kind: ContributionKind) =>
+    setActiveContribution((prev) => (prev === kind ? null : kind));
 
   const [searchAccountType, setSearchAccountType] = useState<string>('');
   const [searchShopId, setSearchShopId] = useState<number | undefined>(undefined);
@@ -161,6 +171,7 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
     setEndingBalance(null);
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
+    setActiveContribution(null);
     setStatModalVisible(true);
     setStatLoading(true);
     try {
@@ -302,16 +313,16 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
       const label = account ? `${r.category || '-'}（${account}）` : r.category || '-';
       if (cat === '收款') {
         collection += val;
-        if (val !== 0) collectionItems.push({ label, value: val });
+        collectionItems.push({ label, value: val });
       } else if (cat === '提现') {
         withdraw += val;
-        if (val !== 0) withdrawItems.push({ label, value: val });
+        withdrawItems.push({ label, value: val });
       } else if (cat === '结息') {
         interest += val;
-        if (val !== 0) interestItems.push({ label, value: val });
+        interestItems.push({ label, value: val });
       } else {
         expense += val;
-        if (val !== 0) expenseItems.push({ label, value: val });
+        expenseItems.push({ label, value: val });
       }
     });
 
@@ -342,6 +353,16 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
       interestItems,
     };
   }, [statRows, currentYearMonth, currentShopName, beginningBalance, endingBalance]);
+
+  // 明细行是否参与当前高亮的汇总项：
+  //   本期收款 = 分类=收款；本期费用 = 其余分类（排除提现 / 结息）
+  //   即使金额为 0 也参与高亮
+  const rowInContribution = (row: FinanceZfbCostStatDetailItemVo) => {
+    if (!activeContribution) return false;
+    const cat = remarkToCategory(row.category);
+    if (activeContribution === 'currentCollection') return cat === '收款';
+    return cat !== '收款' && cat !== '提现' && cat !== '结息';
+  };
 
   useEffect(() => {
     fetchChannelData();
@@ -454,6 +475,8 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
       width: 130,
       fixed: 'right' as const,
       align: 'right' as const,
+      onCell: (record: FinanceZfbCostStatDetailItemVo) =>
+        rowInContribution(record) ? { className: CONTRIBUTION_CELL_CLASS } : {},
       render: (value: number) => (
         <span style={{ fontSize: 12 }}>{value?.toFixed(2) ?? '0.00'}</span>
       ),
@@ -465,6 +488,8 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
       width: 130,
       fixed: 'right' as const,
       align: 'right' as const,
+      onCell: (record: FinanceZfbCostStatDetailItemVo) =>
+        rowInContribution(record) ? { className: CONTRIBUTION_CELL_CLASS } : {},
       render: (value: number) => (
         <span style={{ fontSize: 12 }}>{value?.toFixed(2) ?? '0.00'}</span>
       ),
@@ -569,6 +594,7 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
         onCancel={() => {
           setStatModalVisible(false);
           setLogicVisible(false);
+          setActiveContribution(null);
         }}
         footer={null}
         width={logicVisible ? 1720 : 1200}
@@ -824,7 +850,12 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
                 width: 90,
                 align: 'right' as const,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentCollection"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -834,7 +865,12 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
                 width: 90,
                 align: 'right' as const,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentExpense"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -899,6 +935,39 @@ const TmallExtendCostBase: React.FC<TmallExtendCostBaseProps> = ({
             style={{ fontSize: 12, marginBottom: 16 }}
             pagination={false}
             scroll={{ x: 'max-content' }}
+          />
+
+          <ContributionDetailPanel
+            kind={activeContribution}
+            groups={
+              activeContribution === 'currentCollection'
+                ? [
+                    {
+                      title: '账单明细汇总：分类=收款 的各行（收入金额 + 支出金额）',
+                      items: statSummary.collectionItems,
+                      subtotal: statSummary.currentCollection,
+                      subtotalLabel: '= 余额对账「本期收款」',
+                    },
+                  ]
+                : activeContribution === 'currentExpense'
+                  ? [
+                      {
+                        title: '账单明细汇总：分类不是收款/提现/结息 的各行（收入金额 + 支出金额）',
+                        items: statSummary.expenseItems,
+                        subtotal: statSummary.currentExpense,
+                        subtotalLabel: '= 余额对账「本期费用」',
+                      },
+                    ]
+                  : []
+            }
+            total={
+              activeContribution === 'currentCollection'
+                ? statSummary.currentCollection
+                : activeContribution === 'currentExpense'
+                  ? statSummary.currentExpense
+                  : null
+            }
+            onClose={() => setActiveContribution(null)}
           />
 
           <div className="stat-section-title">账单明细汇总</div>
