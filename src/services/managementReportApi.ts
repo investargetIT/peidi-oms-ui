@@ -70,12 +70,14 @@ export interface ManagementReportPrepareStatusVo {
     count: number;
     detailCount?: number;
     otherFeeCount?: number;
+    shops?: string[];
   };
   shopBill: {
     ready: boolean;
     count: number;
     incomeCount: number;
     refundCount: number;
+    shops?: string[];
   };
   financeCost: {
     ready: boolean;

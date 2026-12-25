@@ -11,6 +11,12 @@ import ChannelExtendCostApi, {
 import { displayShopName } from '../common/shopNameMap';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import {
+  ContributionAmount,
+  ContributionDetailPanel,
+  CONTRIBUTION_CELL_CLASS,
+  type ContributionKind,
+} from '../shared/ContributionHighlight';
+import {
   LogicInfoSplitLayout,
   ModalTitleWithLogic,
   LogicBreakdown,
@@ -60,6 +66,10 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
   // 余额：取各渠道月账单的 beginningBalance / endingBalance
   const [beginningBalance, setBeginningBalance] = useState<number | null>(null);
   const [endingBalance, setEndingBalance] = useState<number | null>(null);
+  // 当前点击高亮的汇总项（本期收款 / 本期费用）
+  const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
+  const toggleContribution = (kind: ContributionKind) =>
+    setActiveContribution((prev) => (prev === kind ? null : kind));
 
   const [searchAccountType, setSearchAccountType] = useState<string>('');
   const [searchShopId, setSearchShopId] = useState<number | undefined>(undefined);
@@ -139,6 +149,7 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
     setEndingBalance(null);
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
+    setActiveContribution(null);
     setStatModalVisible(true);
     setStatLoading(true);
     try {
@@ -364,6 +375,7 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
         onCancel={() => {
           setStatModalVisible(false);
           setLogicVisible(false);
+          setActiveContribution(null);
         }}
         footer={null}
         width={logicVisible ? 1720 : 1200}
@@ -584,7 +596,12 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
                 width: 80,
                 align: 'right' as const,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentCollection"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -594,7 +611,12 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
                 width: 80,
                 align: 'right' as const,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentExpense"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -661,6 +683,39 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
             scroll={{ x: 950 }}
           />
 
+          <ContributionDetailPanel
+            kind={activeContribution}
+            groups={
+              activeContribution === 'currentCollection'
+                ? [
+                    {
+                      title: '微盟费用统计：分类=收款 的各行「金额」',
+                      items: wmSummary.collectionItems,
+                      subtotal: wmSummary.currentCollection,
+                      subtotalLabel: '= 余额对账「本期收款」',
+                    },
+                  ]
+                : activeContribution === 'currentExpense'
+                  ? [
+                      {
+                        title: '微盟费用统计：分类不是收款/提现 的各行「金额」',
+                        items: wmSummary.expenseItems,
+                        subtotal: wmSummary.currentExpense,
+                        subtotalLabel: '= 余额对账「本期费用」',
+                      },
+                    ]
+                  : []
+            }
+            total={
+              activeContribution === 'currentCollection'
+                ? wmSummary.currentCollection
+                : activeContribution === 'currentExpense'
+                  ? wmSummary.currentExpense
+                  : null
+            }
+            onClose={() => setActiveContribution(null)}
+          />
+
           <div className="stat-section-title">
             微盟费用统计
             {wmStatRows.rows.length > 0 && (
@@ -723,6 +778,17 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
                 key: 'amount',
                 width: 120,
                 align: 'right' as const,
+                onCell: (record: any) => {
+                  if (!activeContribution) return {};
+                  if (activeContribution === 'currentCollection') {
+                    return record.category === '收款'
+                      ? { className: CONTRIBUTION_CELL_CLASS }
+                      : {};
+                  }
+                  return record.category !== '收款' && record.category !== '提现'
+                    ? { className: CONTRIBUTION_CELL_CLASS }
+                    : {};
+                },
                 render: (value: number) => {
                   const v = typeof value === 'number' ? value : 0;
                   return (

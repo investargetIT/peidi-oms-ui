@@ -9,6 +9,17 @@ import {
 } from './businessCodes';
 import { groupPromotionRows, splitStatData, type PromotionFeeGroup } from './promotionFee';
 import { resolveCustomFeeClassification } from './customFeeMapping';
+import {
+  buildFormulaXCoord,
+  formulaCellKeyOfRecord,
+  formulaCellValue,
+  formulaCoordKey,
+  isFormulaEditableY,
+  FORMULA_Y_CALCULATE,
+  FORMULA_Y_INCOME_SUM,
+  FORMULA_Y_EXPENSE_SUM,
+  type FormulaCellRuleLike,
+} from './formulaCells';
 
 /**
  * 渠道推广费用 - 站内外推广费统计 通用计算工具
@@ -101,6 +112,12 @@ export interface BuildStatResultArgs {
   yearMonth: string;
   channel: string;
   shopName: string;
+  /**
+   * 前端维护的汇总金额取数单元格（当前用于「本期费用」）：
+   * xCoord = 一级分类/二级分类/业务描述，yCoord = 计算结果 / 收入金额 / 支出金额。
+   * 命中的单元格金额会额外计入本期费用（已由默认扣款编码计入的格子不重复计）。
+   */
+  formulaCells?: FormulaCellRuleLike[];
 }
 
 /**
@@ -158,62 +175,7 @@ export function buildStatResult(args: BuildStatResultArgs): StatResult {
     return (a.businessCode || '').localeCompare(b.businessCode || '');
   });
 
-  // === 2. 汇总 3 类（按业务编码聚合 calculate） ===
-  const collectionTotal = detailData
-    .filter((it) => summaryGroups[0].codes.includes(it.businessCode))
-    .reduce((s, it) => s + (it.calculate || 0), 0);
-  const deductionTotal = detailData
-    .filter((it) => summaryGroups[1].codes.includes(it.businessCode))
-    .reduce((s, it) => s + (it.calculate || 0), 0);
-  const withdrawTotal = detailData
-    .filter((it) => summaryGroups[2].codes.includes(it.businessCode))
-    .reduce((s, it) => s + (it.calculate || 0), 0);
-
-  const lastMonthBalance = beginningBalance || 0;
-  const currentMonthEndBalance = endingBalance || 0;
-  const interest = 0;
-  const calculatedBalance =
-    lastMonthBalance + collectionTotal + deductionTotal + withdrawTotal + interest;
-  const checkDiff = calculatedBalance - currentMonthEndBalance;
-
-  const summary: SummaryRow = {
-    billMonth: yearMonth,
-    platform: channel,
-    accountName: shopName,
-    endBalance: currentMonthEndBalance,
-    lastMonthBalance,
-    currentCollection: collectionTotal,
-    currentExpense: deductionTotal,
-    withdraw: withdrawTotal,
-    interest,
-    calculatedBalance,
-    checkDiff,
-    breakdown: {
-      collection: detailData
-        .filter((it) => summaryGroups[0].codes.includes(it.businessCode))
-        .filter((it) => (it.calculate || 0) !== 0)
-        .map((it) => ({
-          label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
-          value: it.calculate || 0,
-        })),
-      expense: detailData
-        .filter((it) => summaryGroups[1].codes.includes(it.businessCode))
-        .filter((it) => (it.calculate || 0) !== 0)
-        .map((it) => ({
-          label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
-          value: it.calculate || 0,
-        })),
-      withdraw: detailData
-        .filter((it) => summaryGroups[2].codes.includes(it.businessCode))
-        .filter((it) => (it.calculate || 0) !== 0)
-        .map((it) => ({
-          label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
-          value: it.calculate || 0,
-        })),
-    },
-  };
-
-  // === 3. 明细 + rowSpan 聚合 ===
+  // === 2. 明细 + rowSpan 聚合 ===
   const majorCount: Record<string, number> = {};
   const majorFirstIndex: Record<string, number> = {};
   const categoryCount: Record<string, number> = {};
@@ -249,6 +211,96 @@ export function buildStatResult(args: BuildStatResultArgs): StatResult {
       rowColor: getRowColor(it.businessCode),
     };
   });
+
+  // === 3. 汇总 3 类（按业务编码聚合 calculate）+ 自定义取数单元格 ===
+  const collectionTotal = detailData
+    .filter((it) => summaryGroups[0].codes.includes(it.businessCode))
+    .reduce((s, it) => s + (it.calculate || 0), 0);
+  const deductionTotalBase = detailData
+    .filter((it) => summaryGroups[1].codes.includes(it.businessCode))
+    .reduce((s, it) => s + (it.calculate || 0), 0);
+  const withdrawTotal = detailData
+    .filter((it) => summaryGroups[2].codes.includes(it.businessCode))
+    .reduce((s, it) => s + (it.calculate || 0), 0);
+
+  // 自定义取数单元格：命中的金额格计入本期费用；已由默认扣款编码计入的「计算结果」不重复计
+  const defaultExpenseCellKeys = new Set(
+    detail
+      .filter((it) => summaryGroups[1].codes.includes(it.businessCode))
+      .map((it) => formulaCellKeyOfRecord(it, FORMULA_Y_CALCULATE)),
+  );
+  const customExpenseItems: { label: string; value: number }[] = [];
+  const seenCustomCellKeys = new Set<string>();
+  (args.formulaCells || []).forEach((rule) => {
+    if (!rule || !rule.xCoord || !rule.yCoord) return;
+    if (
+      !isFormulaEditableY(rule.yCoord) &&
+      rule.yCoord !== FORMULA_Y_INCOME_SUM &&
+      rule.yCoord !== FORMULA_Y_EXPENSE_SUM
+    ) {
+      return;
+    }
+    const key = formulaCoordKey(rule.xCoord, rule.yCoord);
+    if (seenCustomCellKeys.has(key) || defaultExpenseCellKeys.has(key)) return;
+    const row =
+      detail.find(
+        (it) =>
+          buildFormulaXCoord(it) === rule.xCoord &&
+          (!rule.businessCode || it.businessCode === rule.businessCode),
+      ) || detail.find((it) => buildFormulaXCoord(it) === rule.xCoord);
+    if (!row) return;
+    seenCustomCellKeys.add(key);
+    customExpenseItems.push({
+      label: `${row.businessCode} ${row.businessDesc || ''}（${rule.yCoord}·自定义）`.trim(),
+      value: formulaCellValue(row, rule.yCoord),
+    });
+  });
+  const customExpenseTotal = customExpenseItems.reduce((s, it) => s + it.value, 0);
+  const deductionTotal = deductionTotalBase + customExpenseTotal;
+
+  const lastMonthBalance = beginningBalance || 0;
+  const currentMonthEndBalance = endingBalance || 0;
+  const interest = 0;
+  const calculatedBalance =
+    lastMonthBalance + collectionTotal + deductionTotal + withdrawTotal + interest;
+  const checkDiff = calculatedBalance - currentMonthEndBalance;
+
+  const summary: SummaryRow = {
+    billMonth: yearMonth,
+    platform: channel,
+    accountName: shopName,
+    endBalance: currentMonthEndBalance,
+    lastMonthBalance,
+    currentCollection: collectionTotal,
+    currentExpense: deductionTotal,
+    withdraw: withdrawTotal,
+    interest,
+    calculatedBalance,
+    checkDiff,
+    breakdown: {
+      collection: detailData
+        .filter((it) => summaryGroups[0].codes.includes(it.businessCode))
+        .map((it) => ({
+          label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
+          value: it.calculate || 0,
+        })),
+      expense: [
+        ...detailData
+          .filter((it) => summaryGroups[1].codes.includes(it.businessCode))
+          .map((it) => ({
+            label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
+            value: it.calculate || 0,
+          })),
+        ...customExpenseItems,
+      ],
+      withdraw: detailData
+        .filter((it) => summaryGroups[2].codes.includes(it.businessCode))
+        .map((it) => ({
+          label: `${it.businessCode} ${it.businessDesc || ''}`.trim(),
+          value: it.calculate || 0,
+        })),
+    },
+  };
 
   return {
     summary,

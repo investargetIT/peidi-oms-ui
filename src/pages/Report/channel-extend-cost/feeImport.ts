@@ -12,7 +12,6 @@ import { buildStatResult } from './common/statBuilder';
 import { buildZfbDetailRows } from './zfb/batchStatBuilder';
 import { buildTmallDetailRows } from './tmall/batchStatBuilder';
 import {
-  getDyCategoryMeta,
   getDyDetailColumnNames,
   getDyExpenseSummaryRows,
   getDySummaryRow,
@@ -396,8 +395,7 @@ export async function collectAndSubmitFeeRows(args: {
           if (res && res.code === 200) {
             const data = res.data || [];
             const columnNames = getDyDetailColumnNames(data);
-            const categoryMeta = getDyCategoryMeta(data, columnNames);
-            const summaryRow = getDySummaryRow(data, categoryMeta);
+            const summaryRow = getDySummaryRow(data);
             const rows = getDyExpenseSummaryRows({
               data,
               columnNames,

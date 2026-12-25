@@ -14,6 +14,12 @@ import { displayShopName } from '../common/shopNameMap';
 import ChannelExtendCostBase from '../shared/ChannelExtendCostBase';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import PromotionFeeBlock from '../shared/PromotionFeeBlock';
+import {
+  ContributionAmount,
+  ContributionDetailPanel,
+  CONTRIBUTION_CELL_CLASS,
+  type ContributionKind,
+} from '../shared/ContributionHighlight';
 import { usePromotionFee } from '../shared/usePromotionFee';
 import {
   LogicInfoSplitLayout,
@@ -44,6 +50,57 @@ import {
  * 响应：{ jd2ExpenseStat: 钱包支出分类, jd1CalculateStat: 账单收支计算 }
  */
 
+// 京东余额对账扣减分类（钱包支出分类统计）
+// TODO: 这些项目前写死，等后端补「哪些分类需要扣」配置后改用配置
+const DEDUCT_CATEGORIES = [
+  '提现',
+  '京东联盟',
+  '违约金',
+  '其他',
+  '价保',
+  '直赔代扣',
+  '售后',
+  '先行赔付',
+  '挽单补偿险',
+  '逆向价保险',
+  '运营服务费',
+];
+
+// 收款 = A − 直赔代扣 − 违约金 − 价保 − 售后 − 先行赔付 − 挽单补偿险
+// A = 京东账单收支计算列表(总计行)里 7 个业务描述的合计
+// 扣减项里 "直赔代扣/违约金/价保/售后/先行赔付/挽单补偿险" 来自京东钱包支出分类统计
+// 注："中转履约服务费" 原作为收款加项，现改为计入「本期费用」（见 EXPENSE_JD1_CATEGORIES）
+// 注："价保扣款" 当前后端 jd1CalculateStat 还没返回，写在这等后续补上后自动生效
+const COLLECTION_A_CATEGORIES = [
+  '代收配送费',
+  '货款',
+  '价保扣款',
+  '平台券价保补贴',
+  '平台券价保补贴佣金',
+  '售后卖家赔付费',
+  '综合违约金',
+];
+const COLLECTION_DEDUCT_CATEGORIES = ['直赔代扣', '违约金', '价保', '售后', '先行赔付', '挽单补偿险'];
+
+// 本期费用 = (代收白条网络推广技术服务费 + 交易服务费 + 随单送的京豆
+//           + 运费保险服务费 + 价保返佣 + 佣金 + 直营服务费
+//           + 商品保险服务费 + 智能礼金新客推广费 + 中转履约服务费) − 京东联盟 − 运营服务费
+// 前 10 项是 jd1（账单收支）"总计行"对应列的纵向合计，
+// "京东联盟"/"运营服务费"末尾没有"总计的"前缀，按现有约定取 jd2 钱包支出分类里的单值
+const EXPENSE_JD1_CATEGORIES = [
+  '代收白条网络推广技术服务费',
+  '交易服务费',
+  '随单送的京豆',
+  '运费保险服务费',
+  '价保返佣',
+  '佣金',
+  '直营服务费',
+  '商品保险服务费',
+  '智能礼金新客推广费',
+  '中转履约服务费',
+];
+const EXPENSE_JD2_CATEGORIES = ['京东联盟', '运营服务费'];
+
 const JdExtendCostPanel: React.FC = () => {
   // 跟踪 Base 搜索栏当前选中的年月，供「批量导出」按钮展示当前月份
   const [exportYearMonth, setExportYearMonth] = useState<string>(
@@ -52,6 +109,10 @@ const JdExtendCostPanel: React.FC = () => {
   // 京东费用统计弹窗状态
   const [modalVisible, setModalVisible] = useState(false);
   const [logicVisible, setLogicVisible] = useState(false);
+  // 当前点击高亮的汇总项（收款 / 本期费用）
+  const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
+  const toggleContribution = (kind: ContributionKind) =>
+    setActiveContribution((prev) => (prev === kind ? null : kind));
   const [currentShopName, setCurrentShopName] = useState<string>('');
   const [currentShopId, setCurrentShopId] = useState<number | null>(null);
   const [currentYearMonth, setCurrentYearMonth] = useState<string>('');
@@ -136,6 +197,7 @@ const JdExtendCostPanel: React.FC = () => {
     setLastMonthJd1CalculateStat([]);
     setBillBeginningBalance(null);
     setBillEndingBalance(null);
+    setActiveContribution(null);
     resetPromotionFee();
     setModalVisible(true);
     fetchJdStat(params.shopId, params.yearMonth);
@@ -145,6 +207,7 @@ const JdExtendCostPanel: React.FC = () => {
   const handleCloseModal = () => {
     setModalVisible(false);
     setLogicVisible(false);
+    setActiveContribution(null);
     setCurrentShopId(null);
     setJd1Data([]);
     setJd2Data([]);
@@ -199,19 +262,7 @@ const JdExtendCostPanel: React.FC = () => {
     };
   }, [jd2Data]);
 
-  // 京东钱包支出分类统计列：每个 remarkCategory 一列
-  const jd2Columns = useMemo(
-    () =>
-      jd2CategoryList.map((cat) => ({
-        title: cat,
-        dataIndex: cat,
-        key: cat,
-        width: 130,
-        align: 'left' as const,
-        render: renderAmount,
-      })),
-    [jd2CategoryList],
-  );
+  const jd2Row = pivotedJd2Data[0];
 
   // 京东账单收支计算列表 - 动态列
   // 后端返回：jd1CalculateStat（当月每日明细）+ lastMonthJd1CalculateStat（上月末日单日明细）
@@ -336,67 +387,6 @@ const JdExtendCostPanel: React.FC = () => {
     return sums;
   }, [pivotedJd1Data, jd1BusinessDescList, lastDayOfCurrentMonth]);
 
-  // 京东余额对账
-  // 本月入账 = 京东账单收支计算列表(总计行的总计)
-  //         - 京东钱包支出分类统计的几个扣减项之和
-  // 扣减项：提现、京东联盟、违约金、其他、价保、直赔代扣、售后、先行赔付、挽单补偿险、逆向价保险
-  // TODO: 这 10 项写死，等后端补"哪些分类需要扣"配置后改用配置
-  const DEDUCT_CATEGORIES = [
-    '提现',
-    '京东联盟',
-    '违约金',
-    '其他',
-    '价保',
-    '直赔代扣',
-    '售后',
-    '先行赔付',
-    '挽单补偿险',
-    '逆向价保险',
-    '运营服务费',
-  ];
-
-  // 收款 = A − 直赔代扣 − 违约金 − 价保 − 售后 − 先行赔付 − 挽单补偿险
-  // A = 京东账单收支计算列表(总计行)里 7 个业务描述的合计
-  // 扣减项里 "直赔代扣/违约金/价保/售后/先行赔付/挽单补偿险" 来自京东钱包支出分类统计
-  // 注："中转履约服务费" 原作为收款加项，现改为计入「本期费用」（见 EXPENSE_JD1_CATEGORIES）
-  // 注："价保扣款" 当前后端 jd1CalculateStat 还没返回，写在这等后续补上后自动生效
-  const COLLECTION_A_CATEGORIES = [
-    '代收配送费',
-    '货款',
-    '价保扣款',
-    '平台券价保补贴',
-    '平台券价保补贴佣金',
-    '售后卖家赔付费',
-    '综合违约金',
-  ];
-  const COLLECTION_DEDUCT_CATEGORIES = [
-    '直赔代扣',
-    '违约金',
-    '价保',
-    '售后',
-    '先行赔付',
-    '挽单补偿险',
-  ];
-
-  // 本期费用 = (代收白条网络推广技术服务费 + 交易服务费 + 随单送的京豆
-  //           + 运费保险服务费 + 价保返佣 + 佣金 + 直营服务费
-  //           + 商品保险服务费 + 智能礼金新客推广费 + 中转履约服务费) − 京东联盟 − 运营服务费
-  // 前 10 项是 jd1（账单收支）"总计行"对应列的纵向合计，
-  // "京东联盟"/"运营服务费"末尾没有"总计的"前缀，按现有约定取 jd2 钱包支出分类里的单值
-  const EXPENSE_JD1_CATEGORIES = [
-    '代收白条网络推广技术服务费',
-    '交易服务费',
-    '随单送的京豆',
-    '运费保险服务费',
-    '价保返佣',
-    '佣金',
-    '直营服务费',
-    '商品保险服务费',
-    '智能礼金新客推广费',
-    '中转履约服务费',
-  ];
-  const EXPENSE_JD2_CATEGORIES = ['京东联盟', '运营服务费'];
-
   // 业务描述列动态宽度：按最长的业务描述字数估算（fontSize 12px + 左右 padding 8×2 + 余量）
   const jd1DescColumnWidth = useMemo(() => {
     const maxLen = Math.max(
@@ -482,6 +472,36 @@ const JdExtendCostPanel: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jd1SummaryRow, jd1BusinessDescList, pivotedJd2Data, currentShopId, customMappingVersion]);
 
+  // 京东钱包支出分类统计列：每个 remarkCategory 一列
+  const jd2Columns = useMemo(
+    () =>
+      jd2CategoryList.map((cat) => ({
+        title: cat,
+        dataIndex: cat,
+        key: cat,
+        width: 130,
+        align: 'left' as const,
+        onCell: () => {
+          if (!activeContribution) return {};
+          if (activeContribution === 'currentExpense') {
+            if (!EXPENSE_JD2_CATEGORIES.includes(cat)) return {};
+            // 同一金额在「费用分类统计」表已有同额行（如 京东联盟 / 店铺64的运营服务费）时，
+            // 由费用分类统计表高亮，钱包表不再重复高亮，避免同一笔金额出现两个黄格。
+            // 即使金额为 0 也参与高亮，并保持同一处只高亮一格。
+            const categoryRow = jd1CategoryTable.rows.find(
+              (row) => jdCategorySourceOf(row, currentShopId) === 'jd2' && row.desc === cat,
+            );
+            return categoryRow ? {} : { className: CONTRIBUTION_CELL_CLASS };
+          }
+          return COLLECTION_DEDUCT_CATEGORIES.includes(cat)
+            ? { className: CONTRIBUTION_CELL_CLASS }
+            : {};
+        },
+        render: renderAmount,
+      })),
+    [jd2CategoryList, activeContribution, jd2Row, jd1CategoryTable, currentShopId],
+  );
+
   const jdBalanceSummary = useMemo(() => {
     // 取 jd2 透视后那 1 行（pivotedJd2Data[0]），从中拿 5 个扣减项的金额
     const jd2Row = pivotedJd2Data[0] || {};
@@ -516,18 +536,18 @@ const JdExtendCostPanel: React.FC = () => {
     );
     const currentPeriodExpense = expenseJd1Sum - expenseJd2Value;
 
-    // 逐项拆解（说明面板展示用，不影响计算）
+    // 逐项拆解（说明面板展示用，不影响计算；即使金额为 0 也展示）
     const collectionBaseItems = COLLECTION_A_CATEGORIES.filter(
-      (desc) => typeof jd1SummaryRow[desc] === 'number' && jd1SummaryRow[desc] !== 0,
+      (desc) => typeof jd1SummaryRow[desc] === 'number',
     ).map((desc) => ({ label: `${desc}（总计行）`, value: jd1SummaryRow[desc] as number }));
     const collectionDeductItems = COLLECTION_DEDUCT_CATEGORIES.filter(
-      (cat) => typeof jd2Row[cat] === 'number' && jd2Row[cat] !== 0,
+      (cat) => typeof jd2Row[cat] === 'number',
     ).map((cat) => ({ label: `${cat}（钱包支出，扣减）`, value: -(jd2Row[cat] as number) }));
     const expenseJd1Items = EXPENSE_JD1_CATEGORIES.filter(
-      (desc) => typeof jd1SummaryRow[desc] === 'number' && jd1SummaryRow[desc] !== 0,
+      (desc) => typeof jd1SummaryRow[desc] === 'number',
     ).map((desc) => ({ label: `${desc}（总计行）`, value: jd1SummaryRow[desc] as number }));
     const expenseJd2Items = EXPENSE_JD2_CATEGORIES.filter(
-      (cat) => typeof jd2Row[cat] === 'number' && jd2Row[cat] !== 0,
+      (cat) => typeof jd2Row[cat] === 'number',
     ).map((cat) => ({ label: `${cat}（钱包支出，扣减）`, value: -(jd2Row[cat] as number) }));
 
     // 上月余额 = 各渠道月账单的期初余额（beginningBalance）
@@ -590,6 +610,31 @@ const JdExtendCostPanel: React.FC = () => {
     );
   };
 
+  // 点击「收款 / 本期费用」后，判断明细行/单元格是否参与当前取数（用于黄底高亮）
+  // 即使金额为 0 也参与高亮
+  const jd1CategoryContributes = (row: any) => {
+    if (!activeContribution) return false;
+    const source = jdCategorySourceOf(row, currentShopId);
+    if (activeContribution === 'currentExpense') {
+      if (source === 'jd2') {
+        return EXPENSE_JD2_CATEGORIES.includes(row.desc);
+      }
+      if (Array.isArray(row.sumDescs) && row.sumDescs.length > 0) {
+        return row.sumDescs.some((desc: string) => EXPENSE_JD1_CATEGORIES.includes(desc));
+      }
+      return EXPENSE_JD1_CATEGORIES.includes(row.desc);
+    }
+    // 收款：来自账单收支计算列表总计行的收款基数（钱包扣减在京东钱包支出分类统计表单独高亮）
+    if (source === 'jd2') return false;
+    if (Array.isArray(row.sumDescs) && row.sumDescs.length > 0) {
+      return row.sumDescs.some((desc: string) => COLLECTION_A_CATEGORIES.includes(desc));
+    }
+    return COLLECTION_A_CATEGORIES.includes(row.desc);
+  };
+
+  // 账单收支计算列表总计行的每个金额已在「费用分类统计」表有对应行展示并高亮，
+  // 不再额外高亮折叠列表里的总计行，避免同一笔金额出现两个黄格。
+
   // 京东余额对账汇总列：列顺序与拼多多「费用统计」最上面那张表一致
   // 账单月份 / 平台 / 账户名称 / 期末余额（元）/ 上月余额 / 收款 / 本期费用 / 提现 / 校验 / 本月入账
   const jdBalanceColumns = useMemo(
@@ -651,14 +696,29 @@ const JdExtendCostPanel: React.FC = () => {
         dataIndex: 'collection',
         key: 'collection',
         width: 110,
-        render: renderAmountBold,
+        render: (value: number) => (
+          <ContributionAmount
+            value={value}
+            kind="currentCollection"
+            activeKind={activeContribution}
+            onToggle={toggleContribution}
+            title="收款（本期收款）"
+          />
+        ),
       },
       {
         title: '本期费用',
         dataIndex: 'currentPeriodExpense',
         key: 'currentPeriodExpense',
         width: 110,
-        render: renderAmountBold,
+        render: (value: number) => (
+          <ContributionAmount
+            value={value}
+            kind="currentExpense"
+            activeKind={activeContribution}
+            onToggle={toggleContribution}
+          />
+        ),
       },
       {
         title: '提现',
@@ -683,7 +743,7 @@ const JdExtendCostPanel: React.FC = () => {
         render: renderAmountBold,
       },
     ],
-    [],
+    [activeContribution],
   );
 
   return (
@@ -974,6 +1034,72 @@ const JdExtendCostPanel: React.FC = () => {
             style={{ marginBottom: 16 }}
           />
 
+          <ContributionDetailPanel
+            kind={activeContribution}
+            title={
+              activeContribution === 'currentCollection' ? '本期收款（页面列名「收款」）' : undefined
+            }
+            hint={
+              activeContribution === 'currentExpense'
+                ? '同一笔金额只高亮一处：京东联盟 / 运营服务费在「费用分类统计」表有同额行时高亮该行，钱包表不重复高亮。'
+                : undefined
+            }
+            groups={
+              activeContribution === 'currentCollection'
+                ? [
+                    {
+                      title: '一、收款基数（账单收支计算列表「总计行」各列）',
+                      items: jdBalanceSummary[0]?.collectionBaseItems || [],
+                      subtotal: (jdBalanceSummary[0]?.collectionBaseItems || []).reduce(
+                        (sum, it) => sum + it.value,
+                        0,
+                      ),
+                      subtotalLabel: '收款基数',
+                    },
+                    {
+                      title: '二、扣减项（京东钱包支出分类统计，已取负）',
+                      items: jdBalanceSummary[0]?.collectionDeductItems || [],
+                      subtotal: (jdBalanceSummary[0]?.collectionDeductItems || []).reduce(
+                        (sum, it) => sum + it.value,
+                        0,
+                      ),
+                      subtotalLabel: '扣减项合计',
+                    },
+                  ]
+                : activeContribution === 'currentExpense'
+                  ? [
+                      {
+                        title: '一、费用基数（账单收支计算列表「总计行」各列）',
+                        items: jdBalanceSummary[0]?.expenseJd1Items || [],
+                        subtotal: (jdBalanceSummary[0]?.expenseJd1Items || []).reduce(
+                          (sum, it) => sum + it.value,
+                          0,
+                        ),
+                        subtotalLabel: '费用基数',
+                      },
+                      {
+                        title:
+                          '二、钱包扣减（京东联盟 / 运营服务费；同额行已在费用分类统计表高亮时，钱包表不重复高亮）',
+                        items: jdBalanceSummary[0]?.expenseJd2Items || [],
+                        subtotal: (jdBalanceSummary[0]?.expenseJd2Items || []).reduce(
+                          (sum, it) => sum + it.value,
+                          0,
+                        ),
+                        subtotalLabel: '钱包扣减合计',
+                      },
+                    ]
+                  : []
+            }
+            total={
+              activeContribution === 'currentCollection'
+                ? jdBalanceSummary[0]?.collection
+                : activeContribution === 'currentExpense'
+                  ? jdBalanceSummary[0]?.currentPeriodExpense
+                  : null
+            }
+            onClose={() => setActiveContribution(null)}
+          />
+
           {/* 各平台推广费（infoName 不为 null 的行；无数据时整块不渲染） */}
           <PromotionFeeBlock
             groups={promotionGroups}
@@ -1064,6 +1190,8 @@ const JdExtendCostPanel: React.FC = () => {
                 title: '金额',
                 dataIndex: 'amount',
                 key: 'amount',
+                onCell: (record: any) =>
+                  jd1CategoryContributes(record) ? { className: CONTRIBUTION_CELL_CLASS } : {},
                 // 不设宽度：占满表格剩余宽度
                 render: (value: number) => (
                   <span style={{ fontSize: 12, fontWeight: 'bold' }}>

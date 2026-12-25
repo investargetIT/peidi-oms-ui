@@ -1,4 +1,4 @@
-import ChannelExtendCostApi from '@/services/channelExtendCostApi';
+import ChannelExtendCostApi, { type FinanceFeeFormulaCell } from '@/services/channelExtendCostApi';
 import { buildStatResult } from '../common/statBuilder';
 import { renderStatExcel } from '../common/excelRenderer';
 import { fetchBillBalances } from './billBalanceFetcher';
@@ -42,6 +42,20 @@ export async function renderGenericShopStatExcel(args: {
     financeBillConfigId,
   });
 
+  // 4. 前端维护的「本期费用」额外取数单元格（接口异常时按无配置处理，不阻塞导出）
+  let formulaCells: FinanceFeeFormulaCell[] = [];
+  try {
+    const formulaRes = await ChannelExtendCostApi.getFeeFormulaCells({
+      channel,
+      formulaType: 'currentExpense',
+    });
+    if (formulaRes && formulaRes.code === 200 && Array.isArray(formulaRes.data)) {
+      formulaCells = formulaRes.data;
+    }
+  } catch (e) {
+    console.warn('加载汇总金额取数单元格配置失败（导出按无自定义配置处理）', e);
+  }
+
   const result = buildStatResult({
     statData,
     beginningBalance,
@@ -49,6 +63,7 @@ export async function renderGenericShopStatExcel(args: {
     yearMonth,
     channel,
     shopName,
+    formulaCells,
   });
   return renderStatExcel(result);
 }

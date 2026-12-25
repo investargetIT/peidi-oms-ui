@@ -12,6 +12,12 @@ import ChannelExtendCostApi, {
 import { displayShopName } from '../common/shopNameMap';
 import { fetchBillBalances } from '../shared/billBalanceFetcher';
 import PromotionFeeBlock from '../shared/PromotionFeeBlock';
+import {
+  ContributionAmount,
+  ContributionDetailPanel,
+  CONTRIBUTION_CELL_CLASS,
+  type ContributionKind,
+} from '../shared/ContributionHighlight';
 import { usePromotionFee } from '../shared/usePromotionFee';
 import {
   LogicInfoSplitLayout,
@@ -73,6 +79,10 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
   //   endingBalance = 本月期末余额；beginningBalance = 上月余额（本月期初）
   const [beginningBalance, setBeginningBalance] = useState<number | null>(null);
   const [endingBalance, setEndingBalance] = useState<number | null>(null);
+  // 当前点击高亮的汇总项（本期收款 / 本期费用）
+  const [activeContribution, setActiveContribution] = useState<ContributionKind | null>(null);
+  const toggleContribution = (kind: ContributionKind) =>
+    setActiveContribution((prev) => (prev === kind ? null : kind));
 
   // 各平台推广费（GET /cost-category-stat 中 infoName 不为 null 的行）
   const { promotionGroups, promotionLoading, loadPromotionFee, resetPromotionFee } =
@@ -159,6 +169,7 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
     setEndingBalance(null);
     setCurrentShopName(displayShopName(wdtName) || '');
     setCurrentYearMonth(yearMonth || '');
+    setActiveContribution(null);
     setStatModalVisible(true);
     setStatLoading(true);
     resetPromotionFee();
@@ -275,16 +286,16 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
       const label = account ? `${r.category || '-'}（${account}）` : r.category || '-';
       if (r.category === '收款') {
         collection += val;
-        if (val !== 0) collectionItems.push({ label, value: val });
+        collectionItems.push({ label, value: val });
       } else if (r.category === '提现') {
         withdraw += val;
-        if (val !== 0) withdrawItems.push({ label, value: val });
+        withdrawItems.push({ label, value: val });
       } else if (r.category === '结息') {
         interest += val;
-        if (val !== 0) interestItems.push({ label, value: val });
+        interestItems.push({ label, value: val });
       } else {
         expense += val;
-        if (val !== 0) expenseItems.push({ label, value: val });
+        expenseItems.push({ label, value: val });
       }
     });
 
@@ -315,6 +326,15 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
       interestItems,
     };
   }, [zfbRows, currentYearMonth, currentShopName, beginningBalance, endingBalance]);
+
+  // 明细行是否参与当前高亮的汇总项：
+  //   本期收款 = 分类=收款；本期费用 = 其余分类（排除提现 / 结息）
+  //   即使金额为 0 也参与高亮
+  const rowInContribution = (row: FinanceZfbCostStatDetailItemVo) => {
+    if (!activeContribution) return false;
+    if (activeContribution === 'currentCollection') return row.category === '收款';
+    return row.category !== '收款' && row.category !== '提现' && row.category !== '结息';
+  };
 
   useEffect(() => {
     fetchChannelData();
@@ -420,6 +440,8 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
       width: 130,
       fixed: 'right' as const,
       align: 'right' as const,
+      onCell: (record: FinanceZfbCostStatDetailItemVo) =>
+        rowInContribution(record) ? { className: CONTRIBUTION_CELL_CLASS } : {},
       render: (value: number) => (
         <span style={{ fontSize: 12 }}>{value?.toFixed(2) ?? '0.00'}</span>
       ),
@@ -431,6 +453,8 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
       width: 130,
       fixed: 'right' as const,
       align: 'right' as const,
+      onCell: (record: FinanceZfbCostStatDetailItemVo) =>
+        rowInContribution(record) ? { className: CONTRIBUTION_CELL_CLASS } : {},
       render: (value: number) => (
         <span style={{ fontSize: 12 }}>{value?.toFixed(2) ?? '0.00'}</span>
       ),
@@ -535,6 +559,7 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
         onCancel={() => {
           setStatModalVisible(false);
           setLogicVisible(false);
+          setActiveContribution(null);
         }}
         footer={null}
         width={logicVisible ? 1720 : 1200}
@@ -765,7 +790,12 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
                 width: 90,
                 align: 'right' as const,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentCollection"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -775,7 +805,12 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
                 width: 90,
                 align: 'right' as const,
                 render: (value: number) => (
-                  <span style={{ fontSize: 12, fontWeight: 'bold' }}>{value?.toFixed(2)}</span>
+                  <ContributionAmount
+                    value={value}
+                    kind="currentExpense"
+                    activeKind={activeContribution}
+                    onToggle={toggleContribution}
+                  />
                 ),
               },
               {
@@ -840,6 +875,39 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
             style={{ fontSize: 12, marginBottom: 16 }}
             pagination={false}
             scroll={{ x: 'max-content' }}
+          />
+
+          <ContributionDetailPanel
+            kind={activeContribution}
+            groups={
+              activeContribution === 'currentCollection'
+                ? [
+                    {
+                      title: '账单明细汇总：分类=收款 的各行（收入金额 + 支出金额）',
+                      items: zfbSummary.collectionItems,
+                      subtotal: zfbSummary.currentCollection,
+                      subtotalLabel: '= 余额对账「本期收款」',
+                    },
+                  ]
+                : activeContribution === 'currentExpense'
+                  ? [
+                      {
+                        title: '账单明细汇总：分类不是收款/提现/结息 的各行（收入金额 + 支出金额）',
+                        items: zfbSummary.expenseItems,
+                        subtotal: zfbSummary.currentExpense,
+                        subtotalLabel: '= 余额对账「本期费用」',
+                      },
+                    ]
+                  : []
+            }
+            total={
+              activeContribution === 'currentCollection'
+                ? zfbSummary.currentCollection
+                : activeContribution === 'currentExpense'
+                  ? zfbSummary.currentExpense
+                  : null
+            }
+            onClose={() => setActiveContribution(null)}
           />
 
           {/* 各平台推广费（infoName 不为 null 的行；无数据时整块不渲染） */}

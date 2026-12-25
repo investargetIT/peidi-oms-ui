@@ -174,8 +174,8 @@ export function buildKuaishouStat(args: {
   rows.forEach((r) => {
     income += r.income;
     expense += r.expense;
-    if (r.income !== 0) incomeItems.push({ label: r.name, value: r.income });
-    if (r.expense !== 0) expenseItems.push({ label: r.name, value: r.expense });
+    incomeItems.push({ label: r.name, value: r.income });
+    expenseItems.push({ label: r.name, value: r.expense });
   });
 
   const safeNum = (n: number | null | undefined) => (typeof n === 'number' ? n : 0);
