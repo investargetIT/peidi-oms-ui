@@ -31,8 +31,8 @@ import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
 import {
   dedupeFormulaCellRules,
   evaluateFormulaCandidates,
-  formulaCoordKey,
-  formulaRuleMatchesCell,
+  applyFormulaCellToggle,
+  isFormulaCellMatchedByRules,
   loadChannelFormulaRules,
 } from '../common/formulaCells';
 import { buildDyFormulaCandidates } from './batchStatBuilder';
@@ -135,10 +135,7 @@ const dyRuleSelectedOf = (
   xCoord: string,
   yCoord: string,
   businessDesc?: string,
-) =>
-  (rules || []).some((rule) =>
-    formulaRuleMatchesCell(rule, { xCoord, yCoord, businessDesc }),
-  );
+) => isFormulaCellMatchedByRules(rules, { xCoord, yCoord, businessDesc });
 
 export interface DyExtendCostBaseProps {
   /**
@@ -408,26 +405,17 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
     xCoord: string,
     yCoord: string,
     businessDesc: string | undefined,
-    isDefaultCell: boolean,
     kind: ContributionKind,
   ) => {
-    if (isDefaultCell || !xCoord || !yCoord) return;
-    const key = formulaCoordKey(xCoord, yCoord);
-    setEditingFormulaCells((prev) => {
-      if (prev.some((it) => formulaCoordKey(it.xCoord, it.yCoord) === key)) {
-        return prev.filter((it) => formulaCoordKey(it.xCoord, it.yCoord) !== key);
-      }
-      return [
-        ...prev,
-        {
-          channel,
-          formulaType: kind,
-          xCoord,
-          yCoord,
-          businessDesc,
-        },
-      ];
-    });
+    if (!xCoord || !yCoord) return;
+    setEditingFormulaCells((prev) =>
+      applyFormulaCellToggle({
+        rules: prev,
+        channel,
+        formulaType: kind,
+        cell: { xCoord, yCoord, businessDesc },
+      }),
+    );
   };
 
   const saveFormulaCells = async () => {
@@ -477,14 +465,6 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
   }) => {
     const { xCoord, yCoord, defaultExpense, collectionHighlight, businessDesc, exists = true } = args;
     if (!exists) return {};
-    const isDefaultCollectionCell =
-      xCoord !== DY_SUMMARY_X_COORD && yCoord === '订单净收入';
-    const isEditingDefaultCell =
-      editingFormulaType === 'currentExpense'
-        ? !!defaultExpense
-        : editingFormulaType === 'currentCollection'
-          ? isDefaultCollectionCell
-          : false;
     const selected = editingFormulaType
       ? dyRuleSelectedOf(editingFormulaCells, xCoord, yCoord, businessDesc)
       : activeContribution === 'currentCollection'
@@ -495,14 +475,14 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
 
     let highlighted = false;
     if (editingFormulaType) {
-      highlighted = isEditingDefaultCell || selected;
+      highlighted = selected;
     } else if (activeContribution === 'currentExpense') {
-      highlighted = !!defaultExpense || selected;
+      highlighted = formulaCells.length > 0 ? selected : !!defaultExpense;
     } else if (activeContribution === 'currentCollection') {
       highlighted = collectionFormulaCells.length > 0 ? selected : !!collectionHighlight;
     }
 
-    const editable = !!editingFormulaType && !isEditingDefaultCell;
+    const editable = !!editingFormulaType;
     const className =
       [highlighted ? CONTRIBUTION_CELL_CLASS : '', editable ? 'stat-formula-edit-cell' : '']
         .filter(Boolean)
@@ -516,14 +496,11 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
               xCoord,
               yCoord,
               businessDesc,
-              false,
               editingFormulaType as ContributionKind,
             )
         : undefined,
       title: editingFormulaType
-        ? isEditingDefaultCell
-          ? `已按默认规则计入${editingLabel}`
-          : `点击选择/取消该金额格（计入${editingLabel}）`
+        ? `点击选择/取消该金额格（计入${editingLabel}）`
         : undefined,
     };
   };
@@ -1452,8 +1429,8 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
             />
 
             {/* 明细表：业务描述（分类别）= data 第一层 name；后续各列 = details 里各费用项 */}
-            <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
-              <span>
+            <div className="stat-section-title">
+              <span style={{ marginRight: 'auto' }}>
                 抖音费用明细（按业务分类）
                 {dyStatData.length > 0 && (
                   <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
@@ -1463,7 +1440,7 @@ const DyExtendCostBase: React.FC<DyExtendCostBaseProps> = ({
               </span>
               {editingFormulaType ? (
                 <Space size={8} style={{ fontWeight: 'normal' }}>
-                  <span style={{ fontSize: 12, color: '#8c6d1f' }}>
+                  <span style={{ fontSize: 12, color: '#c41d7f' }}>
                     当前编辑：{CONTRIBUTION_KIND_LABEL[editingFormulaType]}；点击金额格选择/取消，选好后点保存（滑过不高亮）
                   </span>
                   <Button

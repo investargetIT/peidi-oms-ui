@@ -10,7 +10,7 @@ import ChannelExtendCostApi, {
 } from '@/services/channelExtendCostApi';
 import { displayShopName } from '../common/shopNameMap';
 import {
-  formulaRuleMatchesCell,
+  isFormulaCellMatchedByRules,
   loadChannelFormulaRules,
   type ChannelFormulaRules,
 } from '../common/formulaCells';
@@ -248,10 +248,9 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
 
   const wxwmCellPropsOf = (record: any) => {
     const cell = wxwmFormulaCellOf(record);
-    const isDefault = wxwmDefaultCellOf(record, formulaEditing.editingKind);
     let highlighted = false;
     if (formulaEditing.editingKind) {
-      highlighted = isDefault || formulaEditing.isCellSelectedInEditing(cell);
+      highlighted = formulaEditing.isCellSelectedInEditing(cell);
     } else if (activeContribution) {
       const rules =
         activeContribution === 'currentCollection'
@@ -259,10 +258,10 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
           : formulaRules.currentExpense;
       highlighted =
         rules && rules.length > 0
-          ? rules.some((r) => formulaRuleMatchesCell(r, cell))
+          ? isFormulaCellMatchedByRules(rules, cell)
           : wxwmDefaultCellOf(record, activeContribution);
     }
-    const editable = !!formulaEditing.editingKind && !isDefault;
+    const editable = !!formulaEditing.editingKind;
     const editingLabel =
       formulaEditing.editingKind === 'currentCollection'
         ? '本期收款'
@@ -276,9 +275,7 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
           .join(' ') || undefined,
       onClick: editable ? () => formulaEditing.toggleCell(cell) : undefined,
       title: formulaEditing.editingKind
-        ? isDefault
-          ? `已按默认规则计入${editingLabel}`
-          : `点击选择/取消该金额格（计入${editingLabel}）`
+        ? `点击选择/取消该金额格（计入${editingLabel}）`
         : undefined,
     };
   };
@@ -795,8 +792,8 @@ const WmExtendCostBase: React.FC<WmExtendCostBaseProps> = ({
             onClose={() => setActiveContribution(null)}
           />
 
-          <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
-            <span>
+          <div className="stat-section-title">
+            <span style={{ marginRight: 'auto' }}>
               微盟费用统计
               {wmStatRows.rows.length > 0 && (
                 <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>

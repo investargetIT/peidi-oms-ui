@@ -26,7 +26,7 @@ const FormulaEditToolbar: React.FC<FormulaEditToolbarProps> = ({
   if (editingKind) {
     return (
       <Space size={8} style={{ fontWeight: 'normal' }}>
-        <span style={{ fontSize: 12, color: '#8c6d1f' }}>
+        <span style={{ fontSize: 12, color: '#c41d7f' }}>
           当前编辑：{CONTRIBUTION_KIND_LABEL[editingKind]}；点击金额格选择/取消，选好后点保存（滑过不高亮）
         </span>
         <Button type="primary" size="small" loading={saving} onClick={onSave}>

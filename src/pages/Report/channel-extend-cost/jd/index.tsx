@@ -13,7 +13,7 @@ import ChannelExtendCostApi, {
 import { displayShopName } from '../common/shopNameMap';
 import {
   evaluateFormulaCandidates,
-  formulaRuleMatchesCell,
+  isFormulaCellMatchedByRules,
   loadChannelFormulaRules,
   type ChannelFormulaRules,
 } from '../common/formulaCells';
@@ -518,24 +518,13 @@ const JdExtendCostPanel: React.FC = () => {
     yCoord: desc,
   });
 
-  const jd1SummaryDefaultCellOf = (
-    desc: string,
-    kind: 'currentCollection' | 'currentExpense' | null,
-  ) => {
-    if (!kind) return false;
-    return kind === 'currentCollection'
-      ? COLLECTION_A_CATEGORIES.includes(desc)
-      : EXPENSE_JD1_CATEGORIES.includes(desc);
-  };
-
   const jd1SummaryCellPropsOf = (desc: string) => {
     const cell = jd1SummaryCellOf(desc);
-    const isDefault = jd1SummaryDefaultCellOf(desc, formulaEditing.editingKind);
     let highlighted = false;
     if (formulaEditing.editingKind) {
-      highlighted = isDefault || formulaEditing.isCellSelectedInEditing(cell);
+      highlighted = formulaEditing.isCellSelectedInEditing(cell);
     }
-    const editable = !!formulaEditing.editingKind && !isDefault;
+    const editable = !!formulaEditing.editingKind;
     const editingLabel =
       formulaEditing.editingKind === 'currentCollection'
         ? '本期收款'
@@ -549,9 +538,7 @@ const JdExtendCostPanel: React.FC = () => {
           .join(' ') || undefined,
       onClick: editable ? () => formulaEditing.toggleCell(cell) : undefined,
       title: formulaEditing.editingKind
-        ? isDefault
-          ? `已按默认规则计入${editingLabel}`
-          : `点击选择/取消该金额格（计入${editingLabel}）`
+        ? `点击选择/取消该金额格（计入${editingLabel}）`
         : undefined,
     };
   };
@@ -561,27 +548,16 @@ const JdExtendCostPanel: React.FC = () => {
     yCoord: cat,
   });
 
-  const jd2DefaultCellOf = (
-    cat: string,
-    kind: 'currentCollection' | 'currentExpense' | null,
-  ) => {
-    if (!kind) return false;
-    return kind === 'currentCollection'
-      ? COLLECTION_DEDUCT_CATEGORIES.includes(cat)
-      : EXPENSE_JD2_CATEGORIES.includes(cat);
-  };
-
   const jd2CellPropsOf = (cat: string) => {
     const cell = jd2FormulaCellOf(cat);
-    const isDefault = jd2DefaultCellOf(cat, formulaEditing.editingKind);
     let highlighted = false;
     if (formulaEditing.editingKind) {
-      highlighted = isDefault || formulaEditing.isCellSelectedInEditing(cell);
+      highlighted = formulaEditing.isCellSelectedInEditing(cell);
     } else if (activeContribution === 'currentCollection') {
       const rules = formulaRules.currentCollection;
       highlighted =
         rules && rules.length > 0
-          ? rules.some((r) => formulaRuleMatchesCell(r, cell))
+          ? isFormulaCellMatchedByRules(rules, cell)
           : COLLECTION_DEDUCT_CATEGORIES.includes(cat);
     } else if (activeContribution === 'currentExpense') {
       // 保持同一笔金额只高亮一处：费用分类统计已有同额行时，钱包表不再重复高亮
@@ -592,11 +568,11 @@ const JdExtendCostPanel: React.FC = () => {
         const rules = formulaRules.currentExpense;
         highlighted =
           rules && rules.length > 0
-            ? rules.some((r) => formulaRuleMatchesCell(r, cell))
+            ? isFormulaCellMatchedByRules(rules, cell)
             : EXPENSE_JD2_CATEGORIES.includes(cat);
       }
     }
-    const editable = !!formulaEditing.editingKind && !isDefault;
+    const editable = !!formulaEditing.editingKind;
     const editingLabel =
       formulaEditing.editingKind === 'currentCollection'
         ? '本期收款'
@@ -610,9 +586,7 @@ const JdExtendCostPanel: React.FC = () => {
           .join(' ') || undefined,
       onClick: editable ? () => formulaEditing.toggleCell(cell) : undefined,
       title: formulaEditing.editingKind
-        ? isDefault
-          ? `已按默认规则计入${editingLabel}`
-          : `点击选择/取消该金额格（计入${editingLabel}）`
+        ? `点击选择/取消该金额格（计入${editingLabel}）`
         : undefined,
     };
   };
@@ -1296,8 +1270,8 @@ const JdExtendCostPanel: React.FC = () => {
           />
 
           {/* 费用分类统计：取账单收支计算列表「总计行」每列合计，按 分类/管报名称 归类（样式参考拼多多费用统计） */}
-          <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
-            <span>
+          <div className="stat-section-title">
+            <span style={{ marginRight: 'auto' }}>
               费用分类统计
               <span style={{ fontSize: 12, color: '#999', fontWeight: 'normal', marginLeft: 8 }}>
                 （编辑时点击下方展开的「京东账单收支计算列表」总计行或「京东钱包支出分类统计」金额格；金额 = 京东账单收支计算列表「总计行」各业务列的合计；推广费-京东联盟
