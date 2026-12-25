@@ -20,7 +20,7 @@ import {
  * 供弹窗与「批量导出」共用，避免两端各自维护而漂移。
  */
 
-// 账单明细汇总「费用分类」映射：分类（document_type）→ 费用分类（推广费用 / 平台费用 / 其他）。
+// 账单明细汇总「费用分类」映射：分类（document_type）→ 费用分类（推广费用 / 平台费用 / 快递费 / 其他）。
 // 对应关系由业务提供，重复项已去重；未在映射内的分类兜底为「空」。
 export const ZFB_FEE_TYPE_GROUPS: { feeType: string; categories: string[] }[] = [
   {
@@ -76,13 +76,16 @@ export const ZFB_FEE_TYPE_GROUPS: { feeType: string; categories: string[] }[] = 
       '天猫U先入仓物流抽佣',
       '天猫U先试用超市物流服务费',
       '天猫淘宝商家跨境服务基础费',
-      '寄售集货仓物流费',
       '评价有礼服务费',
       '售后客服服务费',
       '售前客服服务费',
       '送货上门服务费',
       '退货运费保障服务费',
     ],
+  },
+  {
+    feeType: '快递费',
+    categories: ['寄售集货仓物流费'],
   },
   {
     feeType: '其他',
@@ -99,11 +102,17 @@ export const ZFB_FEE_TYPE_MAP: Record<string, string> = ZFB_FEE_TYPE_GROUPS.redu
 }, {} as Record<string, string>);
 
 /** 费用分类分组的展示顺序 */
-const ZFB_FEE_TYPE_ORDER: Record<string, number> = { 推广费用: 0, 平台费用: 1, 其他: 2, 空: 3 };
+const ZFB_FEE_TYPE_ORDER: Record<string, number> = {
+  推广费用: 0,
+  平台费用: 1,
+  快递费: 2,
+  其他: 3,
+  空: 4,
+};
 
 /** 支付宝账单明细汇总视图行（与弹窗明细表对齐后，供导出渲染） */
 export interface ZfbDetailRow {
-  /** 费用分类（推广费用 / 平台费用 / 其他 / 空，合并单元格用） */
+  /** 费用分类（推广费用 / 平台费用 / 快递费 / 其他 / 空，合并单元格用） */
   feeType: string;
   /** 分类（document_type 原样） */
   category: string;
@@ -160,7 +169,7 @@ export interface ZfbBatchStatResult {
 
 /**
  * 把账单明细原始 rows 组装成与弹窗明细表一致的视图：
- *  1. 按 费用分类（推广费用→平台费用→其他→空）稳定分组排序，组内保持接口原相对顺序；
+ *  1. 按 费用分类（推广费用→平台费用→快递费→其他→空）稳定分组排序，组内保持接口原相对顺序；
  *  2. 费用分类 = ZFB_FEE_TYPE_MAP 归一（映射外兜底「空」）；
  *  3. 分类 / 对方账号 / 收入 / 支出 = 接口原样；
  *  4. 费用分类列整组合并（rowSpan）。

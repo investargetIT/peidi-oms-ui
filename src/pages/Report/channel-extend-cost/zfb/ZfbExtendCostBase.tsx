@@ -37,7 +37,7 @@ import {
 import { useFormulaCellEditing } from '../common/useFormulaCellEditing';
 import FormulaEditToolbar from '../shared/FormulaEditToolbar';
 
-// 「费用分类」映射（分类 → 推广费用 / 平台费用 / 其他）已抽到 batchStatBuilder
+// 「费用分类」映射（分类 → 推广费用 / 平台费用 / 快递费 / 其他）已抽到 batchStatBuilder
 // （ZFB_FEE_TYPE_GROUPS / ZFB_FEE_TYPE_MAP），弹窗与「批量导出」共用同一份，
 // 避免口径在两端各自维护而漂移。
 
@@ -246,10 +246,10 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
     () => zfbTotal?.totalExpense ?? zfbRows.reduce((sum, r) => sum + (r.totalExpense || 0), 0),
     [zfbRows, zfbTotal],
   );
-  // 明细行按「费用分类」分组排序（推广费用 → 平台费用 → 其他 → 未映射），组内保持接口原相对顺序。
+  // 明细行按「费用分类」分组排序（推广费用 → 平台费用 → 快递费 → 其他 → 未映射），组内保持接口原相对顺序。
   // rowSpan 合并要求相同费用分类的行连续，因此展示前先排序（仅影响明细表展示顺序，余额对账汇总不受影响）。
   const zfbDetailRows = useMemo(() => {
-    const groupOrder: Record<string, number> = { 推广费用: 0, 平台费用: 1, 其他: 2, 空: 3 };
+    const groupOrder: Record<string, number> = { 推广费用: 0, 平台费用: 1, 快递费: 2, 其他: 3, 空: 4 };
     // 兜底：映射之外的分类归为「空」，追加到末尾展示；其他/空时命中自定义业务映射
     const feeTypeOf = (row: FinanceZfbCostStatDetailItemVo) => resolveZfbRowMeta(row).feeType;
     return zfbRows
@@ -496,7 +496,7 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
       key: 'feeType',
       width: 90,
       fixed: 'left' as const,
-      // 按固定映射由「分类」归一为 推广费用/平台费用/其他；映射之外的分类兜底为「空」并追加到末尾；
+      // 按固定映射由「分类」归一为 推广费用/平台费用/快递费/其他；映射之外的分类兜底为「空」并追加到末尾；
       // 相同费用分类的行通过 rowSpan 合并（明细行已按费用分类排序，保证合并区域连续）
       render: (_: unknown, record: FinanceZfbCostStatDetailItemVo, index: number) => {
         const feeType = resolveZfbRowMeta(record).feeType;

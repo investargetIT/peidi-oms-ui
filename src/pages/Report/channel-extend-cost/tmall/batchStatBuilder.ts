@@ -50,7 +50,6 @@ export const TMALL_FEE_TYPE_GROUPS: { feeType: string; categories: string[] }[] 
       '品牌直播大场营销软件服务费',
       '光合平台软件服务费',
       '淘宝内容推广服务费',
-      '淘宝天猫跨境服务增值费端内',
     ],
   },
   {
@@ -62,6 +61,7 @@ export const TMALL_FEE_TYPE_GROUPS: { feeType: string; categories: string[] }[] 
       '天猫U先试用超市物流服务费KY_ITEM',
       '先用后付技术服务费',
       '公益宝贝',
+      '淘宝天猫跨境服务增值费端内',
     ],
   },
   {
