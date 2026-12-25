@@ -6,9 +6,9 @@ import {
   type ContributionKind,
 } from '../shared/ContributionHighlight';
 import {
+  applyFormulaCellToggle,
   dedupeFormulaCellRules,
-  formulaCoordKey,
-  formulaRuleMatchesCell,
+  isFormulaCellMatchedByRules,
   type ChannelFormulaRules,
   type FormulaCellRuleLike,
 } from './formulaCells';
@@ -50,23 +50,15 @@ export function useFormulaCellEditing(args: {
   const toggleCell = (cell: ToggleFormulaCellArgs) => {
     if (!editingKind) return;
     if (!cell.xCoord || !cell.yCoord) return;
-    const key = formulaCoordKey(cell.xCoord, cell.yCoord);
-    setEditingCells((prev) => {
-      if (prev.some((it) => formulaCoordKey(it.xCoord, it.yCoord) === key)) {
-        return prev.filter((it) => formulaCoordKey(it.xCoord, it.yCoord) !== key);
-      }
-      return [
-        ...prev,
-        {
-          channel,
-          formulaType: editingKind,
-          xCoord: cell.xCoord,
-          yCoord: cell.yCoord,
-          businessCode: cell.businessCode || undefined,
-          businessDesc: cell.businessDesc || undefined,
-        },
-      ];
-    });
+    const kind = editingKind;
+    setEditingCells((prev) =>
+      applyFormulaCellToggle({
+        rules: prev,
+        channel,
+        formulaType: kind,
+        cell,
+      }),
+    );
   };
 
   const save = async () => {
@@ -102,7 +94,7 @@ export function useFormulaCellEditing(args: {
   };
 
   const isCellSelectedInEditing = (cell: FormulaCellRuleLike) =>
-    editingCells.some((rule) => formulaRuleMatchesCell(rule, cell));
+    isFormulaCellMatchedByRules(editingCells, cell);
 
   return {
     editingKind,

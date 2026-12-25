@@ -86,17 +86,17 @@ const StatModalTheme: React.FC = () => (
       border-bottom: 1px dashed #bfbfbf;
     }
     .stat-stat-modal .stat-contribution-trigger.is-active {
-      background: #fff1a8;
-      border: 1px solid #fadb14;
+      background: #ffadd2;
+      border: 1px solid #eb2f96;
       border-radius: 3px;
       padding: 1px 4px;
     }
-    /* 参与汇总的金额单元格：黄底高亮（覆盖行 hover / 合并行原有底色） */
+    /* 参与汇总的金额单元格：粉底高亮（覆盖行 hover / 合并行原有底色） */
     .stat-stat-modal .ant-table-tbody > tr > td.stat-contribution-cell,
     .stat-stat-modal .ant-table-tbody > tr:hover > td.stat-contribution-cell,
     .stat-stat-modal .ant-table-summary > tr > td.stat-contribution-cell,
     .stat-stat-modal .ant-table-summary > tr:hover > td.stat-contribution-cell {
-      background: #ffe58f !important;
+      background: #ffadd2 !important;
     }
     /* 编辑本期费用时：金额格可点击，但滑过不高亮，只有点击才选中/取消 */
     .stat-stat-modal .ant-table-tbody > tr > td.stat-formula-edit-cell {

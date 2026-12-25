@@ -30,7 +30,7 @@ import PromotionFeeLogicNote from '../shared/PromotionFeeLogicNote';
 import { ZFB_FEE_TYPE_GROUPS, resolveZfbRowMeta, buildZfbFormulaCandidates } from './batchStatBuilder';
 import {
   evaluateFormulaCandidates,
-  formulaRuleMatchesCell,
+  isFormulaCellMatchedByRules,
   loadChannelFormulaRules,
   type ChannelFormulaRules,
 } from '../common/formulaCells';
@@ -385,23 +385,11 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
     };
   };
 
-  const defaultContributionCellOf = (
-    record: FinanceZfbCostStatDetailItemVo,
-    yCoord: string,
-    kind: 'currentCollection' | 'currentExpense' | null,
-  ) => {
-    if (!kind || (yCoord !== '收入金额（元）' && yCoord !== '支出金额（元）')) return false;
-    const cat = record.category;
-    if (kind === 'currentCollection') return cat === '收款';
-    return cat !== '收款' && cat !== '提现' && cat !== '结息';
-  };
-
   const formulaCellPropsOf = (record: FinanceZfbCostStatDetailItemVo, yCoord: string) => {
     const cell = formulaCellOf(record, yCoord);
-    const isDefault = defaultContributionCellOf(record, yCoord, formulaEditing.editingKind);
     let highlighted = false;
     if (formulaEditing.editingKind) {
-      highlighted = isDefault || formulaEditing.isCellSelectedInEditing(cell);
+      highlighted = formulaEditing.isCellSelectedInEditing(cell);
     } else if (activeContribution) {
       const rules =
         activeContribution === 'currentCollection'
@@ -409,10 +397,10 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
           : formulaRules.currentExpense;
       highlighted =
         rules && rules.length > 0
-          ? rules.some((r) => formulaRuleMatchesCell(r, cell))
+          ? isFormulaCellMatchedByRules(rules, cell)
           : rowInContribution(record);
     }
-    const editable = !!formulaEditing.editingKind && !isDefault;
+    const editable = !!formulaEditing.editingKind;
     const editingLabel =
       formulaEditing.editingKind === 'currentCollection'
         ? '本期收款'
@@ -426,9 +414,7 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
           .join(' ') || undefined,
       onClick: editable ? () => formulaEditing.toggleCell(cell) : undefined,
       title: formulaEditing.editingKind
-        ? isDefault
-          ? `已按默认规则计入${editingLabel}`
-          : `点击选择/取消该金额格（计入${editingLabel}）`
+        ? `点击选择/取消该金额格（计入${editingLabel}）`
         : undefined,
     };
   };
@@ -1016,8 +1002,8 @@ const ZfbExtendCostBase: React.FC<ZfbExtendCostBaseProps> = ({
             loading={promotionLoading}
           />
 
-          <div className="stat-section-title" style={{ justifyContent: 'space-between' }}>
-            <span>账单明细汇总</span>
+          <div className="stat-section-title">
+            <span style={{ marginRight: 'auto' }}>账单明细汇总</span>
             <FormulaEditToolbar
               editingKind={formulaEditing.editingKind}
               saving={formulaEditing.saving}

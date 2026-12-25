@@ -152,6 +152,20 @@ export const parseFormulaYCoord = (yCoord: string): { pattern: string; sign: num
 export const matchFormulaYCoord = (pattern: string, actual: string): boolean =>
   matchFormulaSegment(pattern, actual);
 
+/** 排除规则前缀：x_coord = ~行坐标 时表示该单元格不纳入汇总（点击熄灭高亮时生成） */
+export const FORMULA_EXCLUDE_PREFIX = '~';
+
+export const isFormulaExcludeRule = (
+  rule: FormulaCellRuleLike | null | undefined,
+): boolean => !!rule && String(rule.xCoord ?? '').trim().startsWith(FORMULA_EXCLUDE_PREFIX);
+
+export const stripFormulaExcludePrefix = (xCoord: string): string => {
+  const raw = String(xCoord ?? '').trim();
+  return raw.startsWith(FORMULA_EXCLUDE_PREFIX)
+    ? raw.slice(FORMULA_EXCLUDE_PREFIX.length)
+    : raw;
+};
+
 export const formulaRuleMatchesCell = (
   rule: FormulaCellRuleLike | null | undefined,
   cell: FormulaCellRuleMatchCell,
@@ -163,7 +177,19 @@ export const formulaRuleMatchesCell = (
   if (rule.businessCode && cell.businessCode && rule.businessCode === cell.businessCode) {
     return true;
   }
-  return matchFormulaXCoord(rule.xCoord, cell.xCoord);
+  return matchFormulaXCoord(stripFormulaExcludePrefix(rule.xCoord), cell.xCoord);
+};
+
+/** 判断单元格是否最终纳入汇总：命中至少一条纳入规则，且没有命中排除规则 */
+export const isFormulaCellMatchedByRules = (
+  rules: FormulaCellRuleLike[] | null | undefined,
+  cell: FormulaCellRuleMatchCell,
+): boolean => {
+  const list = (rules || []).filter((r) => r && r.xCoord && r.yCoord);
+  if (list.length === 0) return false;
+  const included = list.some((r) => !isFormulaExcludeRule(r) && formulaRuleMatchesCell(r, cell));
+  if (!included) return false;
+  return !list.some((r) => isFormulaExcludeRule(r) && formulaRuleMatchesCell(r, cell));
 };
 
 export const isRecordCellSelected = (
@@ -178,7 +204,7 @@ export const isRecordCellSelected = (
     businessCode: row.businessCode,
     businessDesc: row.businessDesc,
   };
-  return rules.some((rule) => formulaRuleMatchesCell(rule, cell));
+  return isFormulaCellMatchedByRules(rules, cell);
 };
 
 export interface FormulaCellCandidate {
@@ -214,13 +240,16 @@ export const evaluateFormulaCandidates = (
   candidates: FormulaCellCandidate[],
 ): FormulaEvaluationResult => {
   const activeRules = (rules || []).filter((r) => r && r.xCoord && r.yCoord);
-  if (activeRules.length === 0) {
+  const includeRules = activeRules.filter((r) => !isFormulaExcludeRule(r));
+  const excludeRules = activeRules.filter((r) => isFormulaExcludeRule(r));
+  if (includeRules.length === 0) {
     return { total: 0, items: [], matched: false };
   }
   let total = 0;
   const items: FormulaEvaluationItem[] = [];
   candidates.forEach((candidate) => {
-    const rule = activeRules.find((r) => formulaRuleMatchesCell(r, candidate));
+    if (excludeRules.some((r) => formulaRuleMatchesCell(r, candidate))) return;
+    const rule = includeRules.find((r) => formulaRuleMatchesCell(r, candidate));
     if (!rule) return;
     const { sign } = parseFormulaYCoord(rule.yCoord);
     const rawValue = Number.isFinite(candidate.value) ? candidate.value : 0;
@@ -237,6 +266,90 @@ export const evaluateFormulaCandidates = (
     });
   });
   return { total, items, matched: true };
+};
+
+export interface ToggleFormulaCellPayload {
+  xCoord: string;
+  yCoord: string;
+  businessCode?: string | null;
+  businessDesc?: string | null;
+}
+
+/**
+ * 点击编辑金额格时的规则变更：
+ *   - 已纳入 -> 尝试删除同坐标纳入规则；若仍被通配/业务编码规则命中，则追加 ~x 排除规则
+ *   - 未纳入 -> 删除同坐标排除规则；若仍未被任何规则命中，则追加纳入规则
+ */
+export const applyFormulaCellToggle = <T extends FormulaCellRuleLike>(args: {
+  rules: T[];
+  channel: string;
+  formulaType: string;
+  cell: ToggleFormulaCellPayload;
+}): T[] => {
+  const rules = args.rules || [];
+  const { cell } = args;
+  if (!cell || !cell.xCoord || !cell.yCoord) return rules;
+  const selected = isFormulaCellMatchedByRules(rules, cell);
+  if (selected) {
+    let next = rules.filter(
+      (r) =>
+        !(
+          !isFormulaExcludeRule(r) &&
+          !r.businessCode &&
+          String(r.xCoord ?? '').trim() === cell.xCoord &&
+          formulaRuleMatchesCell(r, cell)
+        ),
+    );
+    // 规则为空会被上层当作「未配置」回退默认公式，因此至少保留一条纳入规则，改用排除规则熄灭
+    if (!next.some((r) => !isFormulaExcludeRule(r))) {
+      next = rules;
+    }
+    if (isFormulaCellMatchedByRules(next, cell)) {
+      const exX = FORMULA_EXCLUDE_PREFIX + cell.xCoord;
+      const hasExclude = next.some(
+        (r) =>
+          isFormulaExcludeRule(r) &&
+          String(r.xCoord ?? '').trim() === exX &&
+          formulaRuleMatchesCell(r, cell),
+      );
+      if (!hasExclude) {
+        next = [
+          ...next,
+          {
+            channel: args.channel,
+            formulaType: args.formulaType,
+            xCoord: exX,
+            yCoord: cell.yCoord,
+            businessDesc: cell.businessDesc,
+          } as unknown as T,
+        ];
+      }
+    }
+    return next;
+  }
+  const exX = FORMULA_EXCLUDE_PREFIX + cell.xCoord;
+  let next = rules.filter(
+    (r) =>
+      !(
+        isFormulaExcludeRule(r) &&
+        String(r.xCoord ?? '').trim() === exX &&
+        formulaRuleMatchesCell(r, cell)
+      ),
+  );
+  if (!isFormulaCellMatchedByRules(next, cell)) {
+    next = [
+      ...next,
+      {
+        channel: args.channel,
+        formulaType: args.formulaType,
+        xCoord: cell.xCoord,
+        yCoord: cell.yCoord,
+        businessCode: cell.businessCode,
+        businessDesc: cell.businessDesc,
+      } as unknown as T,
+    ];
+  }
+  return next;
 };
 
 export interface ChannelFormulaRules {

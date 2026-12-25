@@ -7,7 +7,7 @@ import { CloseOutlined } from '@ant-design/icons';
  *
  * 点击余额对账里的「本期收款 / 本期费用」金额后：
  *   1. 弹窗内展示该金额由哪些来源金额相加得到（逐项列出）；
- *   2. 下方来源明细表中参与计算的金额单元格加黄底高亮，方便逐格核对。
+ *   2. 下方来源明细表中参与计算的金额单元格加粉底高亮，方便逐格核对。
  */
 
 export type ContributionKind = 'currentCollection' | 'currentExpense';
@@ -17,7 +17,7 @@ export const CONTRIBUTION_KIND_LABEL: Record<ContributionKind, string> = {
   currentExpense: '本期费用',
 };
 
-/** 参与汇总的金额单元格样式类（黄底，见 StatModalTheme） */
+/** 参与汇总的金额单元格样式类（粉底，见 StatModalTheme） */
 export const CONTRIBUTION_CELL_CLASS = 'stat-contribution-cell';
 
 export interface ContributionItem {
@@ -107,7 +107,7 @@ export interface ContributionDetailPanelProps {
 
 /**
  * 汇总项取数明细面板：固定在余额对账表下方展示，
- * 逐项列出参与计算的金额，并说明黄底单元格即为来源。
+ * 逐项列出参与计算的金额，并说明粉底单元格即为来源。
  */
 export const ContributionDetailPanel: React.FC<ContributionDetailPanelProps> = ({
   kind,
@@ -121,14 +121,14 @@ export const ContributionDetailPanel: React.FC<ContributionDetailPanelProps> = (
 
   const label = title || CONTRIBUTION_KIND_LABEL[kind];
   const itemCount = groups.reduce((sum, g) => sum + g.items.length, 0);
-  const cell: React.CSSProperties = { border: '1px solid #f0d98c', padding: '3px 8px' };
+  const cell: React.CSSProperties = { border: '1px solid #ffadd2', padding: '3px 8px' };
 
   return (
     <div
       className="stat-contribution-panel"
       style={{
-        background: '#fffbe6',
-        border: '1px solid #ffe58f',
+        background: '#fff0f6',
+        border: '1px solid #ffadd2',
         borderRadius: 8,
         padding: '10px 12px',
         marginBottom: 16,
@@ -146,9 +146,9 @@ export const ContributionDetailPanel: React.FC<ContributionDetailPanelProps> = (
       >
         <div style={{ fontSize: 13, fontWeight: 600, color: '#1f1f1f' }}>
           「{label}」取数明细
-          <span style={{ fontSize: 12, fontWeight: 400, color: '#8c6d1f', marginLeft: 8 }}>
+          <span style={{ fontSize: 12, fontWeight: 400, color: '#c41d7f', marginLeft: 8 }}>
             共 {itemCount} 项，合计{' '}
-            <strong style={{ color: '#ad6800' }}>
+            <strong style={{ color: '#c41d7f' }}>
               {typeof total === 'number' ? total.toFixed(2) : '-'}
             </strong>
           </span>
@@ -158,23 +158,23 @@ export const ContributionDetailPanel: React.FC<ContributionDetailPanelProps> = (
           size="small"
           icon={<CloseOutlined style={{ fontSize: 11 }} />}
           onClick={onClose}
-          style={{ fontSize: 12, height: 22, padding: '0 4px', color: '#8c6d1f' }}
+          style={{ fontSize: 12, height: 22, padding: '0 4px', color: '#c41d7f' }}
         >
           取消高亮
         </Button>
       </div>
-      <div style={{ color: '#8c6d1f', marginBottom: 8, lineHeight: 1.6 }}>
+      <div style={{ color: '#c41d7f', marginBottom: 8, lineHeight: 1.6 }}>
         下方明细表中
         <span
           style={{
             display: 'inline-block',
-            background: '#ffe58f',
+            background: '#ffadd2',
             padding: '0 4px',
             borderRadius: 2,
             margin: '0 3px',
           }}
         >
-          黄底金额格子
+          粉底金额格子
         </span>
         即为参与「{label}」计算的取数金额。{hint}
       </div>
