@@ -412,7 +412,7 @@ export interface TmallFlashSaleVo {
 }
 
 /**
- * 其他费用子分类返回对象（type=4 / 5 / 9 / 10 / 13）
+ * 其他费用子分类返回对象（全部管报数据类型 1~14）
  */
 export interface JdFeeVo {
   /**
@@ -562,7 +562,7 @@ export interface JdFeeSaveItem {
  */
 export interface JdFeeSaveReq {
   /**
-   * 数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 13-京东1号店
+   * 数据类型：全部管报数据类型 1~14（前端隐藏 2 线下(出库)、3 沃尔玛）
    */
   type: number;
   /**
@@ -577,7 +577,7 @@ export interface JdFeeSaveReq {
 
 export interface JdFeeQueryReq {
   /**
-   * 数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 13-京东1号店
+   * 数据类型：全部管报数据类型 1~14（前端隐藏 2 线下(出库)、3 沃尔玛）
    */
   type: number;
   /**
@@ -591,7 +591,7 @@ export interface JdFeeQueryReq {
  */
 export interface JdFeeAddReq {
   /**
-   * 数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 13-京东1号店
+   * 数据类型：全部管报数据类型 1~14（前端隐藏 2 线下(出库)、3 沃尔玛）
    */
   type: number;
   /**
@@ -833,7 +833,7 @@ export interface TmcsUploadReq {
  * 管报数据查询返回对象
  */
 export interface ManagementReportQueryVo {
-  /** 其他费用（finance_report_other_fee）：type=4 京东自营 / 5 天猫超市 / 9 天猫国际 / 10 亚马逊 / 13 京东1号店 */
+  /** 其他费用（finance_report_other_fee）：全部管报数据类型 1~14 都会返回 */
   feeList?: JdFeeVo[];
   /**
    * 京东自营（type=4）/ 天猫国际（type=9）/ 亚马逊（type=10）/ 京东1号店（type=13）共用
@@ -1592,7 +1592,7 @@ export class ManagementReportApi {
   }
 
   /**
-   * 保存 / 更新其他费用（type=4/5/9/10/13）
+   * 保存 / 更新其他费用（type 为全部管报数据类型 1~14）
    * POST /oms/finance/jd-fee/save
    * 按 type + yearMonth 整份覆盖（会先删除该年月全部费用，费用每月一笔）
    */
@@ -1601,7 +1601,7 @@ export class ManagementReportApi {
   }
 
   /**
-   * 精确查询其他费用（type=4/5/9/10/13）
+   * 精确查询其他费用（type 为全部管报数据类型 1~14）
    * POST /oms/finance/jd-fee/query
    */
   static async queryJdFee(params: JdFeeQueryReq): Promise<ResponseData<JdFeeVo[]>> {

@@ -28,17 +28,24 @@ const DEFAULT_U9_ORG: U9ReceivableOrg = '智创';
 /** 私域项目组：强制归入的特殊渠道（不走自动拆分），核算组织固定智创 */
 const PRIVATE_GROUP_CHANNEL = U9_RECEIVABLE_FORCE_CHANNELS[0];
 const FEE_CATEGORIES = ['快递费', '推广费用', '平台费用', '公共费用分摊'];
-// 费用 / 管报数据类型统一用数字（4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 13-京东1号店）
+// 费用 / 管报数据类型统一用数字（1~14 全部管报数据类型；前端隐藏 2 线下(出库)、3 沃尔玛）
 const FEE_TYPE_OPTIONS = [
+  { label: '线上', value: 1 },
   { label: '京东自营', value: 4 },
   { label: '天猫超市', value: 5 },
+  { label: '天猫闪购', value: 6 },
+  { label: '招行内购', value: 7 },
+  { label: '宁波银行', value: 8 },
   { label: '天猫国际', value: 9 },
   { label: '亚马逊', value: 10 },
+  { label: '沃尔玛山姆', value: 11 },
+  { label: '线下(U9)', value: 12 },
   { label: '京东1号店', value: 13 },
+  { label: '私域项目组', value: 14 },
 ];
 
 interface JdExtraActionsProps {
-  /** 当前管报数据类型：4-京东自营 5-天猫超市 9-天猫国际 10-亚马逊 12-线下(U9) 13-京东1号店 */
+  /** 当前管报数据类型：1~14（前端隐藏 2 线下(出库)、3 沃尔玛） */
   reportType: number;
   /** 主页面当前选择的销售月份，用于默认归属年月 / 上传归属月份 */
   month: Dayjs | null;
@@ -78,7 +85,7 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
   const keyRef = useRef(0);
   const nextKey = (prefix: string) => `${prefix}-${Date.now()}-${keyRef.current++}`;
 
-  // 4/9/10/12/13/14 → 上传 U9 应收单（按组织上传，自动拆渠道；14 私域项目组强制归入该渠道）；4/5/9/10/13 → 费用录入
+  // 4/9/10/12/13/14 → 上传 U9 应收单（按组织上传，自动拆渠道；14 私域项目组强制归入该渠道）
   const isU9Type =
     reportType === 4 ||
     reportType === 9 ||
@@ -88,12 +95,8 @@ const JdExtraActions: React.FC<JdExtraActionsProps> = ({ reportType, month, onCh
     reportType === 14;
   // 14 私域项目组：单独上传私域项目组应收单，org 固定智创 + channel=私域项目组
   const isPrivateGroupType = reportType === 14;
-  const isFeeType =
-    reportType === 4 ||
-    reportType === 5 ||
-    reportType === 9 ||
-    reportType === 10 ||
-    reportType === 13;
+  // 全部管报数据类型（1~14）均支持费用录入
+  const isFeeType = true;
   // 12 线下(U9)：额外提供「业务员渠道表」上传（填充 salesman / channel）
   const isOfflineU9Type = reportType === 12;
 

@@ -138,8 +138,9 @@ const MR_TYPE_LABELS: Record<number, string> = {
 };
 
 const ManagementReportTab: React.FC = () => {
-  // 数据类型：1-线上 2-线下 3-沃尔玛 4-京东自营 5-天猫超市 6-天猫闪购
-  // 7-招行内购 8-宁波银行 9-天猫国际 10-亚马逊 11-沃尔玛山姆 12-线下(U9) 13-京东1号店 14-私域项目组
+  // 数据类型：1-线上 4-京东自营 5-天猫超市 6-天猫闪购 7-招行内购 8-宁波银行
+  // 9-天猫国际 10-亚马逊 11-沃尔玛山姆 12-线下(U9) 13-京东1号店 14-私域项目组
+  // （前端隐藏 type=2 线下(出库)、3 沃尔玛）
   const [mrType, setMrType] = useState<number>(1);
   // 销售月份（单月选择，起止都用同一个值）
   const [mrStartMonth, setMrStartMonth] = useState<Dayjs | null>(dayjs().subtract(1, 'month'));
@@ -199,9 +200,9 @@ const ManagementReportTab: React.FC = () => {
     });
   }, [mrWalmartDetailList, walmartChannelFilter, walmartDocTypeFilter]);
 
-  // 京东自营 / 天猫超市 / 天猫国际 / 亚马逊 / 京东1号店：是否展示费用相关区域
-  const isFeeType = mrType === 4 || mrType === 5 || mrType === 9 || mrType === 10 || mrType === 13;
-  const feeTypeLabel = MR_TYPE_LABELS[mrType] || '京东自营';
+  // 全部管报数据类型（1~14）均展示费用明细区域
+  const isFeeType = true;
+  const feeTypeLabel = MR_TYPE_LABELS[mrType] || '管报';
   // U9 应收单相关类型（4-京东自营 9-天猫国际 10-亚马逊 12-线下U9 13-京东1号店 14-私域项目组）：展示上传按钮
   // 上传接口已改为按「组织」上传，一次上传会自动拆成各渠道，所以这几个类型下都能进入同一个上传弹窗
   const isU9Type =
@@ -1663,8 +1664,6 @@ const ManagementReportTab: React.FC = () => {
               onChange={(value) => setMrType(value)}
               options={[
                 { label: '线上', value: 1 },
-                { label: '线下(出库)', value: 2 },
-                { label: '沃尔玛', value: 3 },
                 { label: '京东自营', value: 4 },
                 { label: '天猫超市', value: 5 },
                 { label: '天猫闪购', value: 6 },
@@ -1727,14 +1726,12 @@ const ManagementReportTab: React.FC = () => {
                 下载收入明细汇总
               </Button>
               <Button onClick={handleMrReset}>重置</Button>
-              {/* 京东自营 / 天猫国际 / 亚马逊 共用 U9 应收单上传；天猫超市单独上传账单 */}
-              {(isU9Type || mrType === 5) && (
-                <JdExtraActions
-                  reportType={mrType}
-                  month={mrStartMonth}
-                  onChanged={() => fetchManagementReport()}
-                />
-              )}
+              {/* 全部管报数据类型均展示「费用录入」；U9 应收单上传 / 天猫账单上传由组件内部按类型控制 */}
+              <JdExtraActions
+                reportType={mrType}
+                month={mrStartMonth}
+                onChanged={() => fetchManagementReport()}
+              />
               {/* 沃尔玛山姆（type=11）：成本单价配置 + 三份原始单上传 */}
               {isWalmartSamType && (
                 <WalmartExtraActions
@@ -1747,7 +1744,7 @@ const ManagementReportTab: React.FC = () => {
         </div>
       </div>
 
-      {/* 费用明细：单独展示 feeList（type=4/5/9/10/13），避免宽表里费用列太靠右看不到 */}
+      {/* 费用明细：全部管报数据类型均展示 feeList，避免宽表里费用列太靠右看不到 */}
       {isFeeType && (
         <div style={{ marginBottom: 16 }}>
           <div style={{ fontWeight: 600, marginBottom: 8 }}>

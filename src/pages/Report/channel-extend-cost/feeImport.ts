@@ -262,8 +262,8 @@ export async function collectAndSubmitFeeRows(args: {
       f = custom.firstLevel;
       s = custom.secondLevel;
     }
-    if (!platform || !Number.isFinite(shopId) || !f || !s) return;
-    // 仍未匹配自定义映射且一级为「其他」或「空」的行不回填管报费用
+    if (!platform || !Number.isFinite(shopId) || !f) return;
+    // 仅一级为「其他」或「空」（且未匹配自定义映射）的行不回填，其余一级费用（如 快递费）全部回填
     if (f === '其他' || f === '空') return;
     if (typeof amount !== 'number' || !Number.isFinite(amount) || amount === 0) return;
     const key = `${platform}|${shopId}|${f}|${s}`;
