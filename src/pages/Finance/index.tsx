@@ -14,6 +14,7 @@ import {
   Modal,
   Form,
   DatePicker,
+  Alert,
 } from 'antd';
 import { PageContainer } from '@ant-design/pro-components';
 import axios from 'axios';
@@ -199,22 +200,28 @@ const App: React.FC = () => {
   const [executeFileNames, setExecuteFileNames] = useState<string[]>([]);
   const [executeStatus, setExecuteStatus] = useState<string | null>(null);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  // 处理过程中的预警信息（商品不存在、未找到销售出库明细等）
+  const [warningMessages, setWarningMessages] = useState<string[]>([]);
   // 新增：控制是否正在处理中（用于点击后立即触发轮询）
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
 
-  const fetchExecuteStatus = async () => {
+  const fetchExecuteStatus = async (): Promise<string[]> => {
     try {
       const response = await axios.get(`${getFinanceBaseUrl()}/finance/date/execute`, {
         headers: { Authorization: getAuthToken() },
       });
-      const { executeFileNames, uploadFileNames, executeStatus, uploadStatus } = response.data.data;
+      const { executeFileNames, uploadFileNames, executeStatus, uploadStatus, warningMessages } =
+        response.data.data;
       setUploadFileNames(uploadFileNames);
       setExecuteFileNames(executeFileNames);
       setExecuteStatus(executeStatus);
       setUploadStatus(uploadStatus);
+      setWarningMessages(warningMessages ?? []);
       console.log(executeStatus);
+      return warningMessages ?? [];
     } catch (error) {
       console.error('Failed to fetch execute status:', error);
+      return [];
     }
   };
 
@@ -279,7 +286,11 @@ const App: React.FC = () => {
       form.resetFields();
       // 长链接返回后清除处理中状态，并刷新状态
       setIsProcessing(false);
-      await fetchExecuteStatus();
+      const warnings = await fetchExecuteStatus();
+      // 处理完成后若存在预警信息，弹窗提醒
+      if (warnings && warnings.length > 0) {
+        message.warning(`本次处理存在 ${warnings.length} 条预警信息，请查看页面预警列表`);
+      }
     } catch (error) {
       console.error('Failed to execute finance processing:', error);
       message.error('处理失败');
@@ -331,6 +342,22 @@ const App: React.FC = () => {
                 >
                   点击开始财务数据处理
                 </Button>
+                {/* 处理过程中的预警信息 */}
+                {warningMessages && warningMessages.length > 0 && (
+                  <Alert
+                    style={{ marginTop: 16 }}
+                    type="warning"
+                    showIcon
+                    message="数据处理预警"
+                    description={
+                      <ul style={{ margin: 0, paddingLeft: 18, maxHeight: 260, overflowY: 'auto' }}>
+                        {warningMessages.map((msg, index) => (
+                          <li key={index}>{msg}</li>
+                        ))}
+                      </ul>
+                    }
+                  />
+                )}
                 {/* 增加执行文件列表 */}
                 <h3 style={{ marginTop: 16 }}>执行文件:</h3>
                 <ul>
