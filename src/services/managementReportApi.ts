@@ -171,6 +171,28 @@ export interface ManagementReportCalcRowVo {
 }
 
 /**
+ * 生成月度汇总及利润表返回结果：版本号 + 本次生成的行
+ */
+export interface ManagementReportCalcReportResultVo {
+  /** 本次生成的版本号（格式：yyyy-MM-序号，如 2026-11-1） */
+  version?: string;
+  /** 管报计算行 */
+  rows: ManagementReportCalcRowVo[];
+}
+
+/**
+ * 月度汇总及利润表已生成版本信息
+ */
+export interface ManagementReportResultVersionVo {
+  /** 版本号（格式：yyyy-MM-序号，如 2026-11-1） */
+  version: string;
+  /** 生成时间（yyyy-MM-dd HH:mm:ss） */
+  createdAt?: string;
+  /** 该版本行数 */
+  rowCount?: number;
+}
+
+/**
  * 销售出库明细成本核算返回对象（type=2 线下）
  */
 export interface SalesOutDetailsCostVo {
@@ -1482,13 +1504,40 @@ export class ManagementReportApi {
 
   /* ---- 月度汇总及利润表（大管报计算） ---- */
   /**
-   * 生成管报费用计算报表
+   * 生成管报费用计算报表（每次生成分配新版本号入库）
    * POST /oms/management-report/calc
    */
   static async calcReport(
     params: ManagementReportCalcReportReq,
-  ): Promise<ResponseData<ManagementReportCalcRowVo[]>> {
+  ): Promise<ResponseData<ManagementReportCalcReportResultVo>> {
     return omsRequest.post('/management-report/calc', params, {
+      timeout: HEAVY_TASK_TIMEOUT,
+    });
+  }
+
+  /**
+   * 查询某月已生成的管报版本列表（按版本号倒序）
+   * GET /oms/management-report/calc/versions?yearMonth=yyyy-MM
+   */
+  static async getCalcVersions(
+    yearMonth: string,
+  ): Promise<ResponseData<ManagementReportResultVersionVo[]>> {
+    return omsRequest.get('/management-report/calc/versions', {
+      params: { yearMonth },
+      showErrorMessage: false,
+    });
+  }
+
+  /**
+   * 查询某月指定版本的管报行数据（version 不传时取最新版本）
+   * GET /oms/management-report/calc/version?yearMonth=yyyy-MM&version=N
+   */
+  static async getCalcReportByVersion(
+    yearMonth: string,
+    version?: string,
+  ): Promise<ResponseData<ManagementReportCalcRowVo[]>> {
+    return omsRequest.get('/management-report/calc/version', {
+      params: { yearMonth, version },
       timeout: HEAVY_TASK_TIMEOUT,
     });
   }
