@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Badge, Button, Card, Col, DatePicker, Row, Space, Spin, Tag, Tooltip, message } from 'antd';
-import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Alert, Badge, Button, Card, Col, DatePicker, Row, Select, Space, Spin, Tag, Tooltip, message } from 'antd';
+import { DownloadOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import ManagementReportApi, {
   type ManagementReportCalcRowVo,
   type ManagementReportPrepareStatusVo,
+  type ManagementReportResultVersionVo,
 } from '@/services/managementReportApi';
 
 interface MonthlyColumnDef {
@@ -61,18 +62,73 @@ const readyTag = (ready: boolean, count?: number, error?: boolean) => {
   return <Tag color="red">未准备</Tag>;
 };
 
+/** 将某一版本的大管报行数据导出为 Excel */
+const exportRowsToExcel = async (
+  rows: ManagementReportCalcRowVo[],
+  ym: string,
+  version?: string,
+) => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'peidi-oms-ui';
+  workbook.created = new Date();
+  const sheet = workbook.addWorksheet(`月度汇总及利润表-${version || ym}`);
+  sheet.columns = COLUMN_DEFS.map((def) => ({
+    header: def.title,
+    key: String(def.dataIndex),
+    width: def.type === 'text' ? def.width || 14 : 18,
+  }));
+  sheet.getRow(1).eachCell((cell) => {
+    cell.font = { bold: true, size: 11 };
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } };
+    cell.border = thinBorder;
+  });
+  rows.forEach((row) => {
+    const excelRow = sheet.addRow(
+      COLUMN_DEFS.map((def) => {
+        const value = row[def.dataIndex];
+        return value === null || value === undefined ? '' : value;
+      }),
+    );
+    excelRow.eachCell((cell, colNumber) => {
+      const def = COLUMN_DEFS[colNumber - 1];
+      cell.border = thinBorder;
+      if (def?.type === 'amount' && typeof cell.value === 'number') {
+        cell.numFmt = '#,##0.00';
+      } else if (def?.type === 'rate' && typeof cell.value === 'number') {
+        cell.numFmt = '0.00%';
+      }
+    });
+  });
+  sheet.views = [{ state: 'frozen', xSplit: 3, ySplit: 1 }];
+  sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: COLUMN_DEFS.length } };
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  saveAs(
+    new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
+    `月度汇总及利润表_${version || ym}.xlsx`,
+  );
+};
+
 /**
  * 财务管报 - 月度汇总及利润表
  *
- * 不展示明细数据，只提供：选择月份、下载大管报 Excel、各数据源准备情况。
+ * 提供：选择月份、生成新版本（入库不覆盖）、按版本下载大管报 Excel（默认最新版本）、各数据源准备情况。
  */
 const MonthlySummaryProfitTab: React.FC = () => {
   const [yearMonth, setYearMonth] = useState<Dayjs>(() => dayjs().subtract(1, 'month'));
   const [status, setStatus] = useState<ManagementReportPrepareStatusVo | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [versions, setVersions] = useState<ManagementReportResultVersionVo[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [selectedVersion, setSelectedVersion] = useState<string | undefined>(undefined);
+  const [generating, setGenerating] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const statusRequestSeq = useRef(0);
+  const versionRequestSeq = useRef(0);
 
   const ym = yearMonth.format('YYYY-MM');
 
@@ -109,78 +165,115 @@ const MonthlySummaryProfitTab: React.FC = () => {
     }
   }, []);
 
+  const loadVersions = useCallback(async (month: string, preferredVersion?: string) => {
+    const seq = ++versionRequestSeq.current;
+    setVersionsLoading(true);
+    try {
+      const res = await ManagementReportApi.getCalcVersions(month);
+      if (seq !== versionRequestSeq.current) return;
+      if (res?.code === 200 || res?.success) {
+        const list = Array.isArray(res.data) ? res.data : [];
+        setVersions(list);
+        const preferred = preferredVersion !== undefined
+          && list.some((item) => item.version === preferredVersion)
+          ? preferredVersion
+          : list[0]?.version;
+        setSelectedVersion(preferred);
+      } else {
+        setVersions([]);
+        setSelectedVersion(undefined);
+        message.error(res?.msg || '获取管报版本列表失败');
+      }
+    } catch (error) {
+      if (seq !== versionRequestSeq.current) return;
+      console.error('获取管报版本列表失败:', error);
+      setVersions([]);
+      setSelectedVersion(undefined);
+      message.error('获取管报版本列表失败');
+    } finally {
+      if (seq === versionRequestSeq.current) {
+        setVersionsLoading(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     // 切换月份时先清空旧月份数据，避免加载期间把上个月的状态显示在新月份下
     setStatus(null);
     setStatusError(null);
+    setVersions([]);
+    setSelectedVersion(undefined);
     loadStatus(ym);
-  }, [ym, loadStatus]);
+    loadVersions(ym);
+  }, [ym, loadStatus, loadVersions]);
 
-  const handleDownload = async () => {
-    if (downloading) return;
-    setDownloading(true);
-    message.loading({ content: `正在生成 ${ym} 月度汇总及利润表...`, key: 'monthly-summary-download', duration: 0 });
+  const handleGenerate = async () => {
+    if (generating) return;
+    setGenerating(true);
+    const key = 'monthly-summary-generate';
+    message.loading({ content: `正在生成 ${ym} 月度汇总及利润表...`, key, duration: 0 });
     try {
       const res = await ManagementReportApi.calcReport({ yearMonth: ym });
       if (!(res?.code === 200 || res?.success)) {
-        message.destroy('monthly-summary-download');
+        message.destroy(key);
         message.error(res?.msg || '生成月度汇总及利润表失败');
+        return;
+      }
+      const rows = Array.isArray(res.data?.rows) ? res.data.rows : [];
+      const newVersion = res.data?.version;
+      message.destroy(key);
+      if (!rows.length) {
+        message.warning('当前月份没有可生成的数据');
+        return;
+      }
+      if (typeof newVersion === 'string' && newVersion) {
+        message.success(`已生成 ${ym} 版本 ${newVersion}：共 ${rows.length} 行`);
+        await loadVersions(ym, newVersion);
+      } else {
+        message.success(`生成成功：共 ${rows.length} 行`);
+        await loadVersions(ym);
+      }
+    } catch (error) {
+      console.error('生成月度汇总及利润表失败:', error);
+      message.destroy(key);
+      message.error('生成失败，请稍后重试');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleDownload = async () => {
+    if (downloading) return;
+    if (selectedVersion === undefined) {
+      message.warning('请先生成管报或选择要下载的版本');
+      return;
+    }
+    setDownloading(true);
+    const key = 'monthly-summary-download';
+    message.loading({
+      content: `正在获取 ${ym} 版本 ${selectedVersion} 月度汇总及利润表...`,
+      key,
+      duration: 0,
+    });
+    try {
+      const res = await ManagementReportApi.getCalcReportByVersion(ym, selectedVersion);
+      if (!(res?.code === 200 || res?.success)) {
+        message.destroy(key);
+        message.error(res?.msg || '获取管报版本失败');
         return;
       }
       const rows = Array.isArray(res.data) ? res.data : [];
       if (!rows.length) {
-        message.destroy('monthly-summary-download');
-        message.warning('当前月份没有可下载的数据');
+        message.destroy(key);
+        message.warning('该版本没有可下载的数据');
         return;
       }
-
-      const workbook = new ExcelJS.Workbook();
-      workbook.creator = 'peidi-oms-ui';
-      workbook.created = new Date();
-      const sheet = workbook.addWorksheet(`月度汇总及利润表-${ym}`);
-      sheet.columns = COLUMN_DEFS.map((def) => ({
-        header: def.title,
-        key: String(def.dataIndex),
-        width: def.type === 'text' ? def.width || 14 : 18,
-      }));
-      sheet.getRow(1).eachCell((cell) => {
-        cell.font = { bold: true, size: 11 };
-        cell.alignment = { horizontal: 'center', vertical: 'middle' };
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } };
-        cell.border = thinBorder;
-      });
-      rows.forEach((row) => {
-        const excelRow = sheet.addRow(
-          COLUMN_DEFS.map((def) => {
-            const value = row[def.dataIndex];
-            return value === null || value === undefined ? '' : value;
-          }),
-        );
-        excelRow.eachCell((cell, colNumber) => {
-          const def = COLUMN_DEFS[colNumber - 1];
-          cell.border = thinBorder;
-          if (def?.type === 'amount' && typeof cell.value === 'number') {
-            cell.numFmt = '#,##0.00';
-          } else if (def?.type === 'rate' && typeof cell.value === 'number') {
-            cell.numFmt = '0.00%';
-          }
-        });
-      });
-      sheet.views = [{ state: 'frozen', xSplit: 3, ySplit: 1 }];
-      sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: COLUMN_DEFS.length } };
-
-      const buffer = await workbook.xlsx.writeBuffer();
-      saveAs(
-        new Blob([buffer], {
-          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        }),
-        `月度汇总及利润表_${ym}.xlsx`,
-      );
-      message.destroy('monthly-summary-download');
-      message.success(`下载成功：共 ${rows.length} 行`);
+      await exportRowsToExcel(rows, ym, selectedVersion);
+      message.destroy(key);
+      message.success(`下载成功：${ym} 版本 ${selectedVersion}，共 ${rows.length} 行`);
     } catch (error) {
       console.error('下载月度汇总及利润表失败:', error);
-      message.destroy('monthly-summary-download');
+      message.destroy(key);
       message.error('下载失败，请稍后重试');
     } finally {
       setDownloading(false);
@@ -215,7 +308,7 @@ const MonthlySummaryProfitTab: React.FC = () => {
       <Card
         title="月度汇总及利润表"
         extra={
-          <Space>
+          <Space wrap>
             <DatePicker.MonthPicker
               value={yearMonth}
               onChange={(value) => value && setYearMonth(value)}
@@ -226,14 +319,36 @@ const MonthlySummaryProfitTab: React.FC = () => {
             <Button
               icon={<ReloadOutlined />}
               loading={statusLoading}
-              onClick={() => loadStatus(ym)}
+              onClick={() => {
+                loadStatus(ym);
+                loadVersions(ym, selectedVersion);
+              }}
             >
               刷新准备情况
             </Button>
+            <Select
+              value={selectedVersion}
+              onChange={(value) => setSelectedVersion(value)}
+              placeholder={versionsLoading ? '版本加载中...' : '暂无版本'}
+              loading={versionsLoading}
+              style={{ width: 260 }}
+              options={versions.map((item) => ({
+                value: item.version,
+                label: `版本 ${item.version}${item.createdAt ? ` · ${item.createdAt}` : ''}${typeof item.rowCount === 'number' ? ` · ${item.rowCount} 行` : ''}`,
+              }))}
+            />
             <Button
               type="primary"
+              icon={<PlusOutlined />}
+              loading={generating}
+              onClick={handleGenerate}
+            >
+              生成新版本
+            </Button>
+            <Button
               icon={<DownloadOutlined />}
               loading={downloading}
+              disabled={selectedVersion === undefined}
               onClick={handleDownload}
             >
               下载月度汇总及利润表
@@ -261,8 +376,8 @@ const MonthlySummaryProfitTab: React.FC = () => {
                 showIcon
                 message={
                   allReady
-                    ? `${ym} 数据准备完整，可以下载月度汇总及利润表`
-                    : `${ym} 还有 ${missingCount} 项数据未准备完整，请确认后再下载`
+                    ? `${ym} 数据准备完整，可以生成管报并按版本下载`
+                    : `${ym} 还有 ${missingCount} 项数据未准备完整，请确认后再生成/下载`
                 }
               />
 
