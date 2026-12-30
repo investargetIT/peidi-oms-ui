@@ -61,7 +61,9 @@ export default function access(
       // 徐滨梅
       isUser('1926449443739598860') ||
       // 庄严
-      isUser('1926449443739598859'),
+      isUser('1926449443739598859') ||
+      // 翁文妍
+      isUser('1874000106999033858'),
     canOutboundPrint: parentDeptIds.includes(939900386) || isUser('1888122836086206465'), // 孟丽丹
     canFinance,
   };
