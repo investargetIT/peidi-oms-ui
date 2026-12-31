@@ -22,6 +22,45 @@ interface InvoiceAccessGuardProps {
 
 const ACCESS_CHECK_MONTHS = 12;
 
+/** 无权限提示插画：单据 + 锁 */
+const NoAccessIllustration: React.FC = () => (
+  <svg
+    width="200"
+    height="160"
+    viewBox="0 0 200 160"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    aria-hidden="true"
+  >
+    <ellipse cx="100" cy="148" rx="64" ry="8" fill="#EEF2FF" />
+    <rect
+      x="52"
+      y="16"
+      width="96"
+      height="122"
+      rx="12"
+      fill="#F7F9FF"
+      stroke="#C7D2FE"
+      strokeWidth="2"
+    />
+    <rect x="70" y="40" width="60" height="8" rx="4" fill="#DDE3FF" />
+    <rect x="70" y="60" width="44" height="8" rx="4" fill="#DDE3FF" />
+    <rect x="70" y="80" width="52" height="8" rx="4" fill="#DDE3FF" />
+    <path
+      d="M82 116v-10a18 18 0 1 1 36 0v10"
+      stroke="#4F6EF7"
+      strokeWidth="7"
+      strokeLinecap="round"
+    />
+    <rect x="70" y="112" width="60" height="42" rx="10" fill="#4F6EF7" />
+    <circle cx="100" cy="130" r="5" fill="#fff" />
+    <rect x="97.5" y="132" width="5" height="12" rx="2.5" fill="#fff" />
+    <circle cx="163" cy="52" r="16" fill="#FFF1F0" />
+    <path d="M163 44v10" stroke="#FF4D4F" strokeWidth="3" strokeLinecap="round" />
+    <circle cx="163" cy="60" r="2" fill="#FF4D4F" />
+  </svg>
+);
+
 const InvoiceAccessGuard: React.FC<InvoiceAccessGuardProps> = ({
   pageName = '开票申请',
   children,
@@ -104,9 +143,21 @@ const InvoiceAccessGuard: React.FC<InvoiceAccessGuardProps> = ({
     return (
       <PageContainer>
         <Result
-          status="403"
-          title="无权限"
-          subTitle={`您近 12 个月内没有开票单据，无法访问${pageName}页。如有疑问请联系财务部。`}
+          icon={<NoAccessIllustration />}
+          subTitle={
+            <div
+              style={{
+                fontSize: 22,
+                fontWeight: 700,
+                lineHeight: 1.7,
+                color: '#1f1f1f',
+                maxWidth: 720,
+                margin: '0 auto',
+              }}
+            >
+              您近 12 个月内没有开票单据，无法访问{pageName}页。
+            </div>
+          }
         />
       </PageContainer>
     );
